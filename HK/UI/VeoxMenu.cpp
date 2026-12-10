@@ -27,7 +27,6 @@ static std::wstring PickConfigPath(bool save)
 #include "RobRunMemory.h"
 #include "Memory.h"
 #include "Il2Cpp.h"
-#include "SkinChanger.h"
 #include "DeviceSession.h"
 #include "ABCurves/ABCurvesPlanner.h"
 #include "InputManager.h"
@@ -254,7 +253,6 @@ constexpr SubTabDef kRadarSubs[] = {
 };
 constexpr SubTabDef kMiscSubs[] = {
 	{ "Gameplay & Tools", IconKind::Sliders },
-	{ "Skins",            IconKind::Palette },
 	{ "Server",           IconKind::Users },
 };
 constexpr SubTabDef kSettingsSubs[] = {
@@ -3691,19 +3689,6 @@ void DrawMiscGameplay()
 		ToggleRow("Mem Write Master Switch", &ConfigInstance.Overlay.MemWriteMaster, true);
 		if (!ConfigInstance.Overlay.MemWriteMaster)
 			Note("Master Switch is OFF - all MEM WRITE features below are turned off and locked.");
-		ToggleRow("Camera Zoom", &ConfigInstance.Overlay.CustomCameraDistance, true);
-		if (ConfigInstance.Overlay.CustomCameraDistance)
-			SliderFloatRow("Camera Distance", &ConfigInstance.Overlay.CameraDistance, 1.0f, 15.0f, " m");
-		ToggleRow("FOV Changer", &ConfigInstance.Overlay.FovChanger, true);
-		if (ConfigInstance.Overlay.FovChanger)
-			SliderFloatRow("Camera FOV", &ConfigInstance.Overlay.CameraFov, 30.0f, 140.0f, " deg");
-		ToggleRow("Instant Loot", &ConfigInstance.World.InstantLoot, true);
-		if (ConfigInstance.World.InstantLoot)
-		{
-			HotkeyRow("Instant Loot Trigger", ConfigInstance.World.InstantLootBinding, Hotkey::AllowOff, true);
-			Note("Manual trigger only: hold the key to arm a 2 s loot-reveal window.");
-		}
-		ToggleRow("Instant Safe & Door Unlock", &ConfigInstance.World.InstantUnlock, true);
 		ToggleRow("Hide Default Crosshair", &ConfigInstance.Aim.HideCrosshair, true);
 		EndCard();
 
@@ -3763,114 +3748,6 @@ void DrawMiscGameplay()
 		} else {
 			Note("No snapshot yet. Waiting for the game process.");
 			Note("Overlay %.0f FPS", ImGui::GetIO().Framerate);
-		}
-		EndCard();
-	}
-	ImGui::EndGroup();
-}
-
-void DrawMiscSkins()
-{
-	const SkinChanger::State state = SkinChanger::GetState();
-	auto& skin = ConfigInstance.Skin;
-
-	ImGui::BeginGroup();
-	{
-		BeginCard("Skin Changer", IconKind::Palette, kCardW);
-		ToggleRow("Enable Skin Changer", &skin.Enabled, true);
-		if (!ConfigInstance.Overlay.MemWriteMaster)
-			Note("Master Switch is OFF - enable Mem Write Master Switch to unlock.");
-		if (state.inMatch)
-			Note("Character: %s", state.female ? "Female" : "Male");
-		else
-			Note("Status: %s", state.status.empty() ? "-" : state.status.c_str());
-		Note("Client-side only. Saved per Male/Female and restored when off or closed.");
-		EndCard();
-
-		ImGui::Dummy(ImVec2(0.f, kCardGap - 7.f));
-		BeginCard("Cosmetics", IconKind::Shield, kCardW, 0.f, false, nullptr, true);
-		if (!state.inMatch) {
-			Note("Join a match to pick cosmetics.");
-		} else {
-			static std::vector<std::string> labels[SkinChanger::kSlotCount];
-			static std::vector<const char*> items[SkinChanger::kSlotCount];
-			for (int slot = 0; slot < SkinChanger::kSlotCount; ++slot)
-			{
-				const auto& s = state.slots[slot];
-				if (!s.supported) {
-					Note("%s: %s", SkinChanger::SlotName(slot), s.status.c_str());
-					continue;
-				}
-				const std::string wanted = SkinChanger::Wanted(slot, state.female);
-				labels[slot].clear();
-				items[slot].clear();
-				labels[slot].push_back("Real item (no change)");
-				int selected = 0;
-				for (std::size_t i = 0; i < s.options.size(); ++i)
-				{
-					const std::string& name = i < s.names.size() ? s.names[i] : s.options[i];
-					const bool duplicate = std::count(s.names.begin(), s.names.end(), name) > 1;
-					labels[slot].push_back(duplicate ? name + " (" + s.options[i] + ")" : name);
-					if (!wanted.empty() && _stricmp(s.options[i].c_str(), wanted.c_str()) == 0)
-						selected = static_cast<int>(i) + 1;
-				}
-				for (const auto& l : labels[slot]) items[slot].push_back(l.c_str());
-				if (ComboRow(SkinChanger::SlotName(slot), &selected, items[slot].data(),
-					(int)items[slot].size(), 190.f, true, true, !ConfigInstance.Overlay.MemWriteMaster))
-				{
-					SkinChanger::SetWanted(slot, state.female,
-						selected > 0 ? s.options[selected - 1] : std::string());
-				}
-			}
-		}
-		EndCard();
-	}
-	ImGui::EndGroup();
-
-	if (!g_singleColumn) ImGui::SameLine(0.f, kGap);
-
-	ImGui::BeginGroup();
-	{
-		BeginCard("Weapon Skins", IconKind::Sliders, kCardW, kAvailH, true, "Scrollable", true);
-		if (!state.inMatch) {
-			Note("Join a match to pick weapon skins.");
-		} else if (!state.weaponsSupported) {
-			Note("Weapon skin data not found (offsets changed?).");
-		} else {
-			if (!state.heldWeapon.empty())
-				Note("Holding: %s | Real: %s", state.heldWeapon.c_str(), state.heldSkin.c_str());
-			Note("Switch weapons once if a chosen skin does not apply immediately.");
-
-			static std::vector<std::vector<std::string>> labels;
-			static std::vector<std::vector<const char*>> items;
-			labels.resize(state.weapons.size());
-			items.resize(state.weapons.size());
-			for (std::size_t w = 0; w < state.weapons.size(); ++w)
-			{
-				const auto& weapon = state.weapons[w];
-				const std::string wanted = SkinChanger::WantedWeaponSkin(weapon.key);
-				labels[w].clear();
-				items[w].clear();
-				labels[w].push_back("Real skins (no change)");
-				int selected = 0;
-				for (std::size_t i = 0; i < weapon.skins.size(); ++i)
-				{
-					const std::string& name = i < weapon.names.size() ? weapon.names[i] : weapon.skins[i];
-					const bool duplicate = std::count(weapon.names.begin(), weapon.names.end(), name) > 1;
-					labels[w].push_back(duplicate ? name + " (" + weapon.skins[i] + ")" : name);
-					if (!wanted.empty() && _stricmp(weapon.skins[i].c_str(), wanted.c_str()) == 0)
-						selected = static_cast<int>(i) + 1;
-				}
-				for (const auto& l : labels[w]) items[w].push_back(l.c_str());
-				ImGui::PushID((int)w);
-				if (ComboRow(weapon.name.c_str(), &selected, items[w].data(),
-					(int)items[w].size(), 180.f, true, true, !ConfigInstance.Overlay.MemWriteMaster))
-				{
-					SkinChanger::SetWantedWeaponSkin(weapon.key,
-						selected > 0 ? weapon.skins[selected - 1] : std::string());
-				}
-				ImGui::PopID();
-			}
 		}
 		EndCard();
 	}
@@ -5162,7 +5039,6 @@ void Draw(bool attached, const std::string& statusText)
 			break;
 		case 4:
 			if (sub == 0) DrawMiscGameplay();
-			else if (sub == 1) DrawMiscSkins();
 			else DrawMiscServer();
 			break;
 		case 5:

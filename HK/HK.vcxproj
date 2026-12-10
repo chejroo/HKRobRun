@@ -139,8 +139,6 @@ if exist "$(SolutionDir)tools\abcurves_continuous.bin" copy /y "$(SolutionDir)to
     <ClCompile Include="SDK\Inventory.cpp" />
     <ClCompile Include="SDK\WorldEntities.cpp" />
     <ClCompile Include="SDK\GrenadePrediction.cpp" />
-    <ClCompile Include="SDK\SkinChanger.cpp" />
-    <ClCompile Include="SDK\FovChanger.cpp" />
     <ClCompile Include="Esp\Radar.cpp" />
     <ClCompile Include="Esp\WebRadar.cpp" />
     <ClCompile Include="Esp\WeaponSprites.cpp" />
@@ -243,8 +241,6 @@ if exist "$(SolutionDir)tools\abcurves_continuous.bin" copy /y "$(SolutionDir)to
     <ClInclude Include="SDK\WorldEntities.h" />
     <ClInclude Include="SDK\PlayerRoles.h" />
     <ClInclude Include="SDK\GrenadePrediction.h" />
-    <ClInclude Include="SDK\SkinChanger.h" />
-    <ClInclude Include="SDK\FovChanger.h" />
     <ClInclude Include="Security\XorStr.h" />
     <ClInclude Include="UI\VeoxMenu.h" />
     <ClInclude Include="UI\imgui_edited.hpp" />

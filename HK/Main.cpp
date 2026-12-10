@@ -17,8 +17,6 @@
 #include "Esp/WeaponSprites.h"
 #include "Esp/IconSprites.h"
 #include "Aim/AimController.h"
-#include "SDK/SkinChanger.h"
-#include "SDK/FovChanger.h"
 #include "Input/InputManager.h"
 #include "Input/DeviceSession.h"
 #include "UI/VeoxMenu.h"
@@ -223,11 +221,6 @@ static bool AttachGame()
 		std::lock_guard<std::mutex> lifecycle(g_lifecycleMutex);
 		CameraFinder::Init(unityBase);
 		RobRunReader::Init(gaBase, unityBase);
-		// Guarded writer start path: never spawn the skin-changer worker on a
-		// build we could not verify. The WriteGate claim re-enables it once
-		// its desire evaluates true on a clean session.
-		if (fingerprint == Il2Cpp::BuildFingerprint::Match)
-			SkinChanger::Start();
 	}
 	printf("GameAssembly @ 0x%llX | UnityPlayer @ 0x%llX\n", gaBase, unityBase);
 	Diag("attached: GameAssembly=0x%llX UnityPlayer=0x%llX", (unsigned long long)gaBase, (unsigned long long)unityBase);
@@ -291,36 +284,6 @@ static bool g_ignoreBvhSurfacePressed = false;
 static void RegisterWriteGateClaims()
 {
 	WriteGate::Register({
-		"fov_changer", "CinemachineVirtualCamera",
-		[] {
-			return ConfigInstance.Overlay.MemWriteMaster &&
-				ConfigInstance.Overlay.FovChanger && !ConfigInstance.Overlay.PanicMode;
-		},
-		nullptr,
-		[] { FovChanger::Restore(); } // revert modified FOV when revoked
-	});
-	WriteGate::Register({
-		"instant_loot", "InventoryRevealViewDescriptions",
-		[] {
-			return ConfigInstance.Overlay.MemWriteMaster && ConfigInstance.World.InstantLoot;
-		},
-		nullptr, nullptr
-	});
-	WriteGate::Register({
-		"instant_unlock", "SafeDoorModel",
-		[] {
-			return ConfigInstance.Overlay.MemWriteMaster && ConfigInstance.World.InstantUnlock;
-		},
-		nullptr, nullptr
-	});
-	WriteGate::Register({
-		"custom_camera", "BattleCameraModel",
-		[] {
-			return ConfigInstance.Overlay.MemWriteMaster && ConfigInstance.Overlay.CustomCameraDistance;
-		},
-		nullptr, nullptr
-	});
-	WriteGate::Register({
 		"recoil_assist", "RecoilModel",
 		[] {
 			return ConfigInstance.Overlay.MemWriteMaster &&
@@ -334,14 +297,6 @@ static void RegisterWriteGateClaims()
 			return ConfigInstance.Overlay.MemWriteMaster && ConfigInstance.Aim.MemoryWrite;
 		},
 		nullptr, nullptr
-	});
-	WriteGate::Register({
-		"skin_changer", "CharacterCustomizationView",
-		[] {
-			return ConfigInstance.Overlay.MemWriteMaster && ConfigInstance.Skin.Enabled;
-		},
-		[] { SkinChanger::Start(); },
-		[] { SkinChanger::Stop(); } // worker exit path restores every swap
 	});
 }
 
@@ -367,8 +322,6 @@ static void TickOverlay()
 		Aim::StopAimWorker();
 		{
 			std::lock_guard<std::mutex> lifecycle(g_lifecycleMutex);
-			SkinChanger::Stop();
-			FovChanger::Reset();
 			RobRunReader::Shutdown();
 			TargetProcess.ResetProcess();
 		}
@@ -672,8 +625,6 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int)
 		Backdrop::Destroy();
 		{
 			std::lock_guard<std::mutex> lifecycle(g_lifecycleMutex);
-			SkinChanger::Stop();
-			FovChanger::Reset();
 			RobRunReader::Shutdown();
 		}
 	};
@@ -695,8 +646,6 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int)
 	StopAttachLoop();
 	Aim::StopAimWorker();
 	WriteGate::Shutdown(); // revert all applied claims, stop the worker
-	SkinChanger::Stop();
-	FovChanger::Reset();
 	RobRunReader::Shutdown();
 	HouseExport::Stop();
 	KillHistory::Stop();
