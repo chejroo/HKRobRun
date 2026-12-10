@@ -872,6 +872,11 @@ json SerializeAim(const AimConfig& c)
 	s[LIT("DeadzonePx")] = c.DeadzonePx;
 	s[LIT("HumanizeOffsetCm")] = c.HumanizeOffsetCm;
 	s[LIT("SoftEntry")] = c.SoftEntry;
+	s[LIT("ReactionDelayMs")] = c.ReactionDelayMs;
+	s[LIT("ReactionSigmaMs")] = c.ReactionSigmaMs;
+	s[LIT("MaxAngularVelocity")] = c.MaxAngularVelocity;
+	s[LIT("HandJitter")] = c.HandJitter;
+	s[LIT("HandJitterAmplitudePx")] = c.HandJitterAmplitudePx;
 	s[LIT("NoRecoil")] = c.NoRecoil;
 	s[LIT("NoSpread")] = c.NoSpread;
 	s[LIT("DynamicRecoilCompensation")] = c.DynamicRecoilCompensation;
@@ -990,6 +995,11 @@ void DeserializeAim(AimConfig& c, const json& j)
 	c.DeadzonePx = aim.value(LIT("DeadzonePx"), c.DeadzonePx);
 	c.HumanizeOffsetCm = aim.value(LIT("HumanizeOffsetCm"), c.HumanizeOffsetCm);
 	c.SoftEntry = aim.value(LIT("SoftEntry"), c.SoftEntry);
+	c.ReactionDelayMs = aim.value(LIT("ReactionDelayMs"), c.ReactionDelayMs);
+	c.ReactionSigmaMs = aim.value(LIT("ReactionSigmaMs"), c.ReactionSigmaMs);
+	c.MaxAngularVelocity = aim.value(LIT("MaxAngularVelocity"), c.MaxAngularVelocity);
+	c.HandJitter = aim.value(LIT("HandJitter"), c.HandJitter);
+	c.HandJitterAmplitudePx = aim.value(LIT("HandJitterAmplitudePx"), c.HandJitterAmplitudePx);
 	c.NoRecoil = aim.value(LIT("NoRecoil"), c.NoRecoil);
 	c.NoSpread = aim.value(LIT("NoSpread"), c.NoSpread);
 	c.DynamicRecoilCompensation = aim.value(LIT("DynamicRecoilCompensation"), c.DynamicRecoilCompensation);

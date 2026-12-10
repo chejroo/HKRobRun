@@ -77,6 +77,34 @@ DebugInfo g_debug{};
 std::atomic<int> g_activeFov{ 40 };
 std::atomic<int> g_fovTarget{ -1 };
 
+// ---- TASK 4: aim humanization state (owner: single 4 ms aim worker) -------
+static std::uint64_t g_reactionHoldUntilMs = 0; // no motion emission before this many ms
+static std::uint64_t g_trackingSinceMs = 0;     // when the current target was acquired
+static std::uint64_t g_jitterSeedBase = 0;      // session generation the seed came from
+static int g_jitterTargetId = -1;
+static double g_jitterPhases[2][3] = {};        // x/y sine-mixture phase offsets
+static void SeedHandJitter(std::uint64_t seed)
+{
+    std::mt19937_64 rng(seed);
+    for (auto& axis : g_jitterPhases)
+        for (double& ph : axis)
+            ph = std::uniform_real_distribution<double>(0.0, 6.283185307179586)(rng);
+}
+// Smooth three-octave sine mixture (phase-shifted fundamentals: reads as a
+// Perlin-like wander to the eye, stays deterministic for a given seed).
+static float HandJitterOffset(int axis, double seconds)
+{
+    constexpr double kFreqs[3] = { 0.9, 2.1, 3.9 };
+    constexpr double kAmps[3] = { 0.55, 0.30, 0.15 };
+    double sum = 0.0, weight = 0.0;
+    for (int o = 0; o < 3; ++o) {
+        sum += kAmps[o] * std::sin(kFreqs[o] * seconds + g_jitterPhases[axis][o]);
+        weight += kAmps[o];
+    }
+    return static_cast<float>(sum / weight);
+}
+
+
 void DropTargetLock()
 {
     g_lastTarget = -1;
@@ -2800,6 +2828,25 @@ void Tick()
     if (bestId != g_lastTarget) {
         g_lastTargetSwitchMs = nowMs;
         g_vehicleExitLockUntilMs = 0;
+        // TASK 4: randomized reaction delay on target re-selection only (never
+        // re-applied while smoothly tracking an already-selected target).
+        if (cfg.ReactionDelayMs > 0) {
+            static std::mt19937 s_reactionRng{ 0x484B524Eu }; // 'HKR N'
+            const float sigma = std::clamp(static_cast<float>(cfg.ReactionSigmaMs), 1.f, 100.f);
+            std::normal_distribution<float> gauss(static_cast<float>(cfg.ReactionDelayMs), sigma);
+            const int delayMs = static_cast<int>(
+                std::clamp(gauss(s_reactionRng), 150.f, 250.f));
+            g_reactionHoldUntilMs = nowMs + static_cast<std::uint64_t>(delayMs);
+        } else {
+            g_reactionHoldUntilMs = 0;
+        }
+        g_trackingSinceMs = nowMs;
+        if (g_jitterTargetId != bestId || g_jitterSeedBase != snapshot->sessionGeneration) {
+            g_jitterTargetId = bestId;
+            g_jitterSeedBase = snapshot->sessionGeneration;
+            SeedHandJitter(snapshot->sessionGeneration ^
+                (0x9E3779B97F4A7C15ull * static_cast<std::uint64_t>(bestId)));
+        }
     }
     g_lostTarget = -1;
     g_lastTarget = bestId;
@@ -2818,6 +2865,29 @@ void Tick()
         Vector2 shiftedScreen{};
         if (RobRunReader::ProjectWorld(viewProjection, bestPoint, width, height, shiftedScreen))
             bestScreen = shiftedScreen;
+    }
+
+    // TASK 4: suppress motion emission until the sampled reaction delay for
+    // this target re-selection has elapsed. Applies to every aim method
+    // (memory write, cursor fallback, hardware device).
+    if (g_reactionHoldUntilMs != 0 && nowMs < g_reactionHoldUntilMs) {
+        stopAiming();
+        dbg.reason = "reaction delay";
+        return;
+    }
+
+    // TASK 4: deterministic per-session hand jitter on established tracks
+    // (>1 s), ramping in over 0.5 s. Applied in pixel space so it reaches the
+    // cursor-fallback and hardware emitters; the memory-write path steers by
+    // world-space angles and deliberately remains jitter-free.
+    if (!headOverride && cfg.HandJitter && cfg.HandJitterAmplitudePx > 0.01f &&
+        g_trackingSinceMs != 0 && nowMs > g_trackingSinceMs + 1000) {
+        const float ramp = std::clamp(
+            static_cast<float>(nowMs - g_trackingSinceMs - 1000) / 500.f, 0.f, 1.f);
+        const double seconds = static_cast<double>(SteadyUs()) * 1e-6;
+        const float amp = std::clamp(cfg.HandJitterAmplitudePx, 0.1f, 4.f) * ramp;
+        bestScreen.x += amp * HandJitterOffset(0, seconds);
+        bestScreen.y += amp * HandJitterOffset(1, seconds + 0.37);
     }
 
     const float dx = bestScreen.x - centerX;
@@ -3063,6 +3133,20 @@ void Tick()
                         stepPitch *= assistScale;
                     }
 
+                    // TASK 4: hard cap on the emitted angular rate for the
+                    // memory-write path (rad/s vs. the deg/s setting).
+                    if (cfg.MaxAngularVelocity > 0.f) {
+                        const float capRad =
+                            std::clamp(cfg.MaxAngularVelocity, 30.f, 2000.f) * (kPi / 180.f);
+                        const float rate =
+                            std::hypot(stepYaw, stepPitch) / std::max(dtSec, 1e-3f);
+                        if (rate > capRad) {
+                            const float scale = capRad / rate;
+                            stepYaw *= scale;
+                            stepPitch *= scale;
+                        }
+                    }
+
                     g_carryYaw = stepYaw - std::trunc(stepYaw * 1.0e4f) / 1.0e4f;
                     g_carryPitch = stepPitch - std::trunc(stepPitch * 1.0e4f) / 1.0e4f;
                     g_curYaw += stepYaw;
@@ -3136,6 +3220,17 @@ void Tick()
     settings.abcurvesSeed = static_cast<std::uint64_t>((std::max)(0, cfg.ABCurvesSeed));
     settings.countsPerPixelX = settings.countsPerPixelY = 1.f;
     settings.deadzonePixels = 0.5f;
+
+    // TASK 4: translate the angular-velocity cap into the planner's counts/s
+    // ceiling so every emitter honours one shared limit. deg/s -> px/s via the
+    // recovered vertical FOV, then px/s -> counts/s (cursor: 1 count/px).
+    if (cfg.MaxAngularVelocity > 0.f) {
+        const float degPerPx = std::max(verticalFov, 1.f) / std::max(dispY, 1.f);
+        const float pxPerSec =
+            std::clamp(cfg.MaxAngularVelocity, 30.f, 2000.f) / std::max(degPerPx, 1e-4f);
+        settings.maxCountsPerSecond =
+            (std::min)(settings.maxCountsPerSecond, pxPerSec * settings.countsPerPixelX);
+    }
 
     const auto hardwareNow = Base::Hardware::Session().GetStatus();
     const auto hardwareKind = hardwareNow.kind;
@@ -3220,6 +3315,14 @@ void Tick()
     settings.countsPerPixelX = settings.countsPerPixelY =
         std::clamp(cfg.HardwareGain, 0.25f, 5.f);
     settings.maxCountsPerSecond = 24000.f;
+    // TASK 4: fold the shared angular-velocity cap back in for the device gain
+    // (the counts/s ceiling scales with the hardware counts-per-pixel).
+    if (cfg.MaxAngularVelocity > 0.f) {
+        const float degPerPx = std::max(verticalFov, 1.f) / std::max(dispY, 1.f);
+        settings.maxCountsPerSecond = (std::min)(settings.maxCountsPerSecond,
+            std::clamp(cfg.MaxAngularVelocity, 30.f, 2000.f) / std::max(degPerPx, 1e-4f) *
+                settings.countsPerPixelX);
+    }
 
     Base::Hardware::MotionIntent intent;
     intent.value = { dx, dy };

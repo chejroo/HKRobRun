@@ -59,7 +59,7 @@ public:
 	int BoneSwitchDelay = 100; // ms the next bone must stay closest
 	int TargetPriority = 0; // 0 = Crosshair FOV, 1 = 3D Distance, 2 = Lowest Health
 	bool DynamicBoneFallback = false; // drop to chest if head is occluded or low health
-	int Smoothness = 6;     // 1 (instant) .. 100 (very slow)
+	int Smoothness = 18;    // 1 (instant) .. 100 (very slow); TASK 4: conservative default (medium)
 	// Multi-curve smoothing algorithm: 0 = EMA, 1 = Linear, 2 = Bezier, 3 = ABCurves
 	int SmoothAlgorithm = 0;
 	float BezierBend = 0.35f;  // 0.0 .. 1.0 lateral curve factor for Bezier
@@ -70,12 +70,12 @@ public:
 	// - ABCurvesSeed: 0 = random seed per target, >0 = fixed seed
 	bool ABCurvesRenderer = false;
 	float ABCurvesScale = 1.0f;
-	int ABCurvesSeed = 0;
+	int ABCurvesSeed = 7741; // TASK 4: fixed private default, diverges from the stock-shared random path
 	// Hardware Aim only: multiplies the pixel error before it is sent to the
 	// device, so a low in-game sensitivity (where one mouse count travels less
 	// than one screen pixel) can be compensated without changing Smoothness.
 	float HardwareGain = 1.0f; // 0.25 .. 5.0
-	int Fov = 40;           // 5 .. 180 degrees
+	int Fov = 12;           // 5 .. 180 degrees; TASK 4: modest default radius
 	bool DynamicFov = false;
 	int MinDynamicFov = 5;
 	int AimBinding = VK_RBUTTON;
@@ -141,6 +141,21 @@ public:
 	float DeadzonePx = 0.0f;       // 0..25 px: stop pulling once crosshair is already on target
 	float HumanizeOffsetCm = 0.0f; // 0..10 cm: slow wandering offset around the bone
 	bool SoftEntry = false;        // gentle ramp-in + FOV edge falloff on target entry
+
+	// --- TASK 4: aim humanization --------------------------------------
+	// Randomized reaction delay on every target RE-selection (not re-applied
+	// while smoothly tracking an already-selected target). Sampled from an
+	// approximately gaussian distribution around ReactionDelayMs with
+	// ReactionSigmaMs sigma, clamped to the 150..250 ms band.
+	int ReactionDelayMs = 200;         // 0 = disabled
+	int ReactionSigmaMs = 25;          // gaussian sigma in ms
+	// Hard cap on the emitted angular aim speed (deg/s). The per-tick pixel
+	// step is scaled down when the instantaneous angular rate exceeds it.
+	float MaxAngularVelocity = 400.f;  // deg/s; human-plausible default
+	// Deterministic per-session seeded Perlin-like noise on long tracking
+	// segments (>1 s). Subpixel-to-small-pixel amplitude, visually smooth.
+	bool HandJitter = true;
+	float HandJitterAmplitudePx = 1.2f;
 
 	// --- Recoil / spread suppression ----------------------------------
 	bool NoRecoil = false;

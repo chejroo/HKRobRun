@@ -1937,6 +1937,35 @@ void DrawAimGeneral()
 		SliderFloatRow("Aim Deadzone", &ConfigInstance.Aim.DeadzonePx, 0.0f, 25.0f, " px");
 		SliderFloatRow("Random Offset", &ConfigInstance.Aim.HumanizeOffsetCm, 0.0f, 10.0f, " cm");
 		ToggleRow("Soft Entry & Falloff", &ConfigInstance.Aim.SoftEntry);
+		// TASK 4 humanization controls
+		SectionLabel("Natural Aim");
+		// Reaction delay toggle mirrors ReactionDelayMs>0 (0 = disabled).
+		static bool s_reactionOn = ConfigInstance.Aim.ReactionDelayMs > 0;
+		const bool prevReactionOn = s_reactionOn;
+		s_reactionOn = ConfigInstance.Aim.ReactionDelayMs > 0;
+		ToggleRow("Reaction Delay", &s_reactionOn);
+		if (s_reactionOn != prevReactionOn) {
+			if (s_reactionOn)
+				ConfigInstance.Aim.ReactionDelayMs =
+				    (std::max)(ConfigInstance.Aim.ReactionDelayMs, 200);
+			else
+				ConfigInstance.Aim.ReactionDelayMs = 0;
+		}
+		if (ConfigInstance.Aim.ReactionDelayMs > 0)
+			Note("Sampled %.0f-%.0f ms on target switch.",
+				ConfigInstance.Aim.ReactionDelayMs -
+					std::clamp(ConfigInstance.Aim.ReactionSigmaMs, 1, 60),
+				ConfigInstance.Aim.ReactionDelayMs +
+					std::clamp(ConfigInstance.Aim.ReactionSigmaMs, 1, 60));
+		SliderIntRow("Reaction Mean", &ConfigInstance.Aim.ReactionDelayMs, 0, 500, " ms");
+		if (ConfigInstance.Aim.ReactionDelayMs > 0)
+			SliderIntRow("Reaction Sigma", &ConfigInstance.Aim.ReactionSigmaMs, 5, 60, " ms");
+		SliderFloatRow("Max Angular Velocity", &ConfigInstance.Aim.MaxAngularVelocity,
+			30.f, 2000.f, " deg/s");
+		ToggleRow("Hand Jitter", &ConfigInstance.Aim.HandJitter);
+		if (ConfigInstance.Aim.HandJitter)
+			SliderFloatRow("Jitter Amplitude", &ConfigInstance.Aim.HandJitterAmplitudePx,
+				0.1f, 4.f, " px");
 		SliderIntRow("Max Distance##aim", &ConfigInstance.Aim.MaxDistance, 10, 1000, " m");
 
 		SectionLabel("Prediction & Lock");
