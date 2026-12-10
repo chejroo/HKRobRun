@@ -205,9 +205,9 @@ void CaptureWindow()
 Capture::Capture()
 {
     wchar_t value[2]{};
-    if (GetEnvironmentVariableW(L"VEOX_PERF", value, 2) != 1 || value[0] != L'1')
+    if (GetEnvironmentVariableW(L"HK_PERF", value, 2) != 1 || value[0] != L'1')
         return;
-    g_traceEnabled.store(GetEnvironmentVariableW(L"VEOX_PERF_TRACE", value, 2) == 1 && value[0] == L'1',
+    g_traceEnabled.store(GetEnvironmentVariableW(L"HK_PERF_TRACE", value, 2) == 1 && value[0] == L'1',
         std::memory_order_relaxed);
     try {
         worker_ = std::thread(CaptureWindow);

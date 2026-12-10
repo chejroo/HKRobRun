@@ -69,7 +69,7 @@ void OverlayNotify::Draw()
 		ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 6.f);
 		ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.f);
 		ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(pad, pad));
-		ImGui::Begin("##veox_status_overlay", nullptr,
+		ImGui::Begin("##hk_status_overlay", nullptr,
 			ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
 			ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings |
 			ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav |

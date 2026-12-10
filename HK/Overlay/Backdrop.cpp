@@ -72,7 +72,7 @@ void Create(HINSTANCE instance)
 	wc.hInstance = instance;
 	wc.hCursor = LoadCursor(NULL, IDC_ARROW);
 	wc.hbrBackground = (HBRUSH)GetStockObject(BLACK_BRUSH);
-	wc.lpszClassName = L"VeoxBackdrop";
+	wc.lpszClassName = L"HKBackdrop";
 	RegisterClassEx(&wc);
 
 	int idx = std::clamp(g_monitorIndex, 0, (int)g_monitors.size() - 1);
@@ -81,7 +81,7 @@ void Create(HINSTANCE instance)
 	int h = g_customH > 0 ? g_customH : (r.bottom - r.top);
 
 	g_hwnd = CreateWindowEx(WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
-		L"VeoxBackdrop", L"", WS_POPUP,
+		L"HKBackdrop", L"", WS_POPUP,
 		r.left, r.top, w, h,
 		NULL, NULL, instance, NULL);
 }
@@ -93,7 +93,7 @@ void Destroy()
 		g_hwnd = nullptr;
 	}
 	if (g_instance)
-		UnregisterClass(L"VeoxBackdrop", g_instance);
+		UnregisterClass(L"HKBackdrop", g_instance);
 	g_visible = false;
 }
 

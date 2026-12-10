@@ -348,7 +348,7 @@ std::string ExtractSessionCookie(std::string_view headers)
 			while (!val.empty() && (val.front() == ' ' || val.front() == '\t')) val.remove_prefix(1);
 			const std::size_t semi = val.find(';');
 			const std::string_view pair = (semi == std::string_view::npos) ? val : val.substr(0, semi);
-			constexpr std::string_view kPrefix = "veox_sid=";
+			constexpr std::string_view kPrefix = "hk_sid=";
 			if (pair.starts_with(kPrefix))
 				return std::string(pair.substr(kPrefix.size()));
 			if (semi == std::string_view::npos) break;
@@ -1591,7 +1591,7 @@ void HandleHttpClient(SOCKET client, std::shared_ptr<StreamFrameCache> streamCac
 			const std::string redirect =
 				"HTTP/1.1 302 Found\r\n"
 				"Location: /\r\n"
-				"Set-Cookie: veox_sid=" + issueCookie + "; Path=/; HttpOnly; SameSite=Strict\r\n"
+				"Set-Cookie: hk_sid=" + issueCookie + "; Path=/; HttpOnly; SameSite=Strict\r\n"
 				"Cache-Control: no-store\r\n"
 				"Referrer-Policy: no-referrer\r\n"
 				"Content-Length: 0\r\n"

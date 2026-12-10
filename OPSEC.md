@@ -41,8 +41,15 @@ Notes:
 
 ## Residual risks / follow-ups
 
-1. Web radar pages keep the historical `veox_sid` cookie/session-token name;
-   harmless functionally but worth renaming during final re-brand pass.
+1. ~~Web radar pages keep the historical `veox_sid` cookie/session-token name~~
+   **Resolved in TASK 7:** cookie/session token is now `hk_sid`, the served
+   HTML/CSS carries `hk-*` class names (`hk-select`, `hk-btn`, `hkPulse`),
+   the backdrop window class is `HKBackdrop`, the notify window label is
+   `##hk_status_overlay`, and the perf env flags are `HK_PERF(_TRACE)`.
+   Internal-only code identifiers (VeoxDiag, VeoxMenu, VeoxFonts,
+   VEOX_PLAIN_STRINGS) are intentionally unchanged: they never leave the
+   source tree or the process (no exports, PDBs stripped, no RTTI leakage
+   of those names to observers).
 2. The DPAPI blob is per-Windows-user, per-machine. Copying the profile
    directory between machines invalidates it (credentials rotate, which is
    the intended failure mode).

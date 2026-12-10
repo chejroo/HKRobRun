@@ -56,7 +56,7 @@ inline const std::string& GetWebRadarHtml()
     background: var(--bg);
   }
 
-  /* Top Bar (matches VeoxMenu kTop header) */
+  /* Top Bar (matches HK Menu kTop header) */
   .topbar {
     height: 50px;
     min-height: 50px;
@@ -205,8 +205,8 @@ inline const std::string& GetWebRadarHtml()
     color: #fff;
   }
 
-  /* Flat Matte Select & Buttons (VeoxMenu style) */
-  .veox-select {
+  /* Flat Matte Select & Buttons (HK Menu style) */
+  .hk-select {
     background: var(--control);
     color: var(--text);
     border: 1px solid var(--stroke);
@@ -218,15 +218,15 @@ inline const std::string& GetWebRadarHtml()
     outline: none;
     cursor: pointer;
   }
-  .veox-select:hover, .veox-select:focus {
+  .hk-select:hover, .hk-select:focus {
     border-color: var(--accent);
   }
-  .veox-select option {
+  .hk-select option {
     background: var(--card);
     color: var(--text);
   }
 
-  .veox-btn {
+  .hk-btn {
     background: var(--control);
     color: var(--text-mid);
     border: 1px solid var(--stroke);
@@ -243,21 +243,21 @@ inline const std::string& GetWebRadarHtml()
     gap: 5px;
     transition: background 0.12s, border-color 0.12s, color 0.12s;
   }
-  .veox-btn:hover {
+  .hk-btn:hover {
     background: var(--elevated);
     border-color: var(--accent);
     color: var(--text);
   }
-  .veox-btn.accent {
+  .hk-btn.accent {
     background: var(--accent);
     border-color: var(--accent);
     color: #fff;
   }
-  .veox-btn.accent:hover {
+  .hk-btn.accent:hover {
     background: var(--accent-bright);
     border-color: var(--accent-bright);
   }
-  .veox-btn.icon-only {
+  .hk-btn.icon-only {
     width: 28px;
     padding: 0;
   }
@@ -440,13 +440,13 @@ inline const std::string& GetWebRadarHtml()
     gap: 4px;
     z-index: 10;
   }
-  .zoom-stack .veox-btn {
+  .zoom-stack .hk-btn {
     width: 30px; height: 30px;
     background: rgba(20, 20, 28, 0.92);
     font-size: 14px;
   }
 
-  /* In-Menu / Lobby Overlay (VeoxMenu flat matte card) */
+  /* In-Menu / Lobby Overlay (HK Menu flat matte card) */
   .menu-overlay {
     position: absolute;
     inset: 0;
@@ -497,9 +497,9 @@ inline const std::string& GetWebRadarHtml()
     border-radius: 15px;
     border: 1px solid var(--accent);
     opacity: 0.35;
-    animation: veoxPulse 2.2s ease-in-out infinite;
+    animation: hkPulse 2.2s ease-in-out infinite;
   }
-  @keyframes veoxPulse {
+  @keyframes hkPulse {
     0%, 100% { transform: scale(0.96); opacity: 0.25; }
     50% { transform: scale(1.04); opacity: 0.6; }
   }
@@ -526,11 +526,11 @@ inline const std::string& GetWebRadarHtml()
     align-items: center;
     gap: 8px;
   }
-  .menu-actions .veox-select {
+  .menu-actions .hk-select {
     flex: 1;
     height: 30px;
   }
-  .menu-actions .veox-btn {
+  .menu-actions .hk-btn {
     height: 30px;
     padding: 0 14px;
   }
@@ -543,7 +543,7 @@ inline const std::string& GetWebRadarHtml()
   }
   .menu-meta b { color: var(--text-mid); font-weight: 600; }
 
-  /* Right Control Panel (VeoxMenu flat matte cards) */
+  /* Right Control Panel (HK Menu flat matte cards) */
   .drawer {
     width: 286px;
     min-width: 286px;
@@ -601,7 +601,7 @@ inline const std::string& GetWebRadarHtml()
     gap: 7px;
   }
 
-  /* Pill-only Toggle Row (matches VeoxMenu::ToggleRow) */
+  /* Pill-only Toggle Row (matches HKMenu::ToggleRow) */
   .toggle-row {
     display: flex;
     align-items: center;
@@ -646,7 +646,7 @@ inline const std::string& GetWebRadarHtml()
     background: #fff;
   }
 
-  /* Inline Slider Row (matches VeoxMenu::SliderFloatRow) */
+  /* Inline Slider Row (matches HKMenu::SliderFloatRow) */
   .slider-row {
     display: flex;
     flex-direction: column;
@@ -694,7 +694,7 @@ inline const std::string& GetWebRadarHtml()
     font-size: 11.5px;
     font-weight: 500;
   }
-  .select-row .veox-select {
+  .select-row .hk-select {
     min-width: 120px;
     padding: 3px 8px;
     font-size: 11px;
@@ -750,7 +750,7 @@ inline const std::string& GetWebRadarHtml()
     flex-shrink: 0;
   }
 
-  /* Footer (matches VeoxMenu kFooter) */
+  /* Footer (matches HK Menu kFooter) */
   .footer {
     height: 30px;
     min-height: 30px;
@@ -817,7 +817,7 @@ inline const std::string& GetWebRadarHtml()
     </div>
 
     <div class="topbar-center">
-      <select id="mapSelect" class="veox-select" title="Active Map"></select>
+      <select id="mapSelect" class="hk-select" title="Active Map"></select>
       <div id="roleStrip" class="role-strip" title="Live Role Counts">
         <span class="role-chip"><i id="rcPolDot" class="role-chip-dot" style="background:#4A90E2"></i>Cop <span id="rcPolVal" class="role-chip-val">0</span></span>
         <span class="role-chip"><i id="rcCrmDot" class="role-chip-dot" style="background:#E04A4A"></i>Robber <span id="rcCrmVal" class="role-chip-val">0</span></span>
@@ -831,9 +831,9 @@ inline const std::string& GetWebRadarHtml()
     </div>
 
     <div class="topbar-right">
-      <button id="btnCenter" class="veox-btn" title="Center on Local Player [Space]">Center</button>
-      <button id="btnReset" class="veox-btn" title="Reset View">Reset</button>
-      <button id="btnDrawer" class="veox-btn accent" title="Toggle Controls Panel">Panel</button>
+      <button id="btnCenter" class="hk-btn" title="Center on Local Player [Space]">Center</button>
+      <button id="btnReset" class="hk-btn" title="Reset View">Reset</button>
+      <button id="btnDrawer" class="hk-btn accent" title="Toggle Controls Panel">Panel</button>
     </div>
   </header>
 
@@ -846,21 +846,21 @@ inline const std::string& GetWebRadarHtml()
       <section id="workbenchCard" class="map-details-card" aria-labelledby="workbenchCardTitle" hidden>
         <div class="map-details-head">
           <span id="workbenchCardTitle"></span>
-          <button id="closeWorkbenchCard" class="veox-btn" type="button" aria-label="Close workbench details">×</button>
+          <button id="closeWorkbenchCard" class="hk-btn" type="button" aria-label="Close workbench details">×</button>
         </div>
         <div id="workbenchCardBody" class="map-details-body" tabindex="0"></div>
       </section>
       <section id="houseDetails" class="map-details-card house-details-card" aria-labelledby="houseDetailsTitle" hidden>
         <div class="map-details-head">
           <span id="houseDetailsTitle">House Info</span>
-          <button id="closeHouseDetails" class="veox-btn" type="button" aria-label="Close House Info">×</button>
+          <button id="closeHouseDetails" class="hk-btn" type="button" aria-label="Close House Info">×</button>
         </div>
         <div id="houseDetailsBody" class="map-details-body house-details-body" tabindex="0"></div>
       </section>
       <div id="compass" class="compass">N</div>
       <div class="zoom-stack">
-        <button id="btnZoomIn" class="veox-btn" title="Zoom In (+)">+</button>
-        <button id="btnZoomOut" class="veox-btn" title="Zoom Out (-)">-</button>
+        <button id="btnZoomIn" class="hk-btn" title="Zoom In (+)">+</button>
+        <button id="btnZoomOut" class="hk-btn" title="Zoom Out (-)">-</button>
       </div>
 
       <!-- In-Menu / Lobby Screen -->
@@ -876,8 +876,8 @@ inline const std::string& GetWebRadarHtml()
           </div>
           <div class="menu-divider"></div>
           <div class="menu-actions">
-            <select id="menuMapSelect" class="veox-select" title="Preview Map"></select>
-            <button id="btnPreviewMap" class="veox-btn accent">Preview Map</button>
+            <select id="menuMapSelect" class="hk-select" title="Preview Map"></select>
+            <button id="btnPreviewMap" class="hk-btn accent">Preview Map</button>
           </div>
         </div>
       </div>
@@ -912,7 +912,7 @@ inline const std::string& GetWebRadarHtml()
           <label class="toggle-row"><span>Cargo</span><input type="checkbox" id="chkCargo"><span class="pill"></span></label>
           <div class="select-row">
             <label for="selMinRarity">Loot Rarity</label>
-            <select id="selMinRarity" class="veox-select">
+            <select id="selMinRarity" class="hk-select">
               <option value="0">All</option>
               <option value="1">Uncommon+</option>
               <option value="2">Rare+</option>
@@ -923,7 +923,7 @@ inline const std::string& GetWebRadarHtml()
           </div>
           <div class="select-row">
             <label for="selCargoRarity">Cargo Rarity</label>
-            <select id="selCargoRarity" class="veox-select">
+            <select id="selCargoRarity" class="hk-select">
               <option value="0">All</option>
               <option value="1" selected>Uncommon+</option>
               <option value="2">Rare+</option>
@@ -1477,7 +1477,7 @@ inline const std::string& GetWebRadarHtml()
       }
     }
 
-    // Apply VeoxMenu In-Game Map defaults once on first connect
+    // Apply HK Menu In-Game Map defaults once on first connect
     if (!defaultsApplied && data.defaults) {
       defaultsApplied = true;
       const d = data.defaults;

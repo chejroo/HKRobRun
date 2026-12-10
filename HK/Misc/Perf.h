@@ -71,7 +71,7 @@ private:
     const char* reason_;
 };
 
-// One capture per process, enabled with VEOX_PERF=1.
+// One capture per process, enabled with HK_PERF=1.
 class Capture {
 public:
     Capture();
