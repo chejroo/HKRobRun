@@ -92,6 +92,7 @@ public:
 	                                 // menu action raises it (see ConfigSerialization.cpp).
 	bool WriteAuditLogCsv = true;    // append every gated write to audit.csv in the profile dir
 	bool CustomCameraDistance = false; // extended third-person camera
+	bool DebugConsole = false;       // TASK 6: debug console window at startup (default off)
 	float CameraDistance = 3.5f;     // follow distance in meters (1.0 - 15.0)
 	bool FovChanger = false;         // override Cinemachine virtual camera FOV
 	float CameraFov = 90.0f;         // target FOV in degrees (20.0 - 160.0)

@@ -3388,6 +3388,8 @@ void DrawWebRadarAccess()
 	}
 
 	bool requirePassword = WebRadar::RequiresPassword();
+	if (ConfigInstance.Radar.WebRadarAllowLan)
+		Note("LAN access is on: a password is always required.");
 	if (ToggleRow("Require Password", &requirePassword, false, false)) {
 		if (!WebRadar::SetPasswordRequired(requirePassword))
 			Overlay::Notify("Could not save web radar password settings", IM_COL32(230, 85, 85, 255), 3.f);
@@ -3473,6 +3475,12 @@ void DrawRadar2DWeb()
 		{
 			if (SliderIntRow("Web Port", &ConfigInstance.Radar.WebRadarPort, 1024, 65535))
 				WebRadar::Start(ConfigInstance.Radar.WebRadarPort);
+			// TASK 6: loopback by default; LAN is an explicit opt-in that also
+			// forces password protection. Restart the listener to rebind.
+			if (ToggleRow("Allow LAN Devices", &ConfigInstance.Radar.WebRadarAllowLan))
+				WebRadar::Start(ConfigInstance.Radar.WebRadarPort);
+			if (ConfigInstance.Radar.WebRadarAllowLan)
+				Note("LAN enabled: bound to all interfaces; password always required.");
 		}
 		DrawWebRadarAccess();
 		if (ConfigInstance.Radar.WebRadarEnabled) {
@@ -4170,6 +4178,8 @@ void DrawSettingsOverlay()
 		HotkeyRow("Panic Key", ConfigInstance.Overlay.PanicBinding, Hotkey::AllowOff, true);
 		HotkeyRow("Re-attach Key", ConfigInstance.Overlay.ReattachBinding, Hotkey::AllowOff, true);
 		Note("Panic instantly blanks the overlay and halts targeting.");
+		ToggleRow("Debug Console", &ConfigInstance.Overlay.DebugConsole, true);
+		Note("Debug Console: allocate a console window at next launch (default off).");
 		EndCard();
 
 		ImGui::Dummy(ImVec2(0.f, kCardGap - 7.f));

@@ -15,6 +15,7 @@ using json = nlohmann::json;
 #include <array>
 #include <atomic>
 #include <bcrypt.h>
+#include <dpapi.h>
 #include <chrono>
 #include <condition_variable>
 #include <thread>
@@ -35,6 +36,7 @@ using json = nlohmann::json;
 #include <utility>
 
 #pragma comment(lib, "bcrypt.lib")
+#pragma comment(lib, "crypt32.lib")
 
 namespace WebRadar {
 
@@ -52,7 +54,9 @@ constexpr std::string_view kPasswordPath = "/r/";
 constexpr std::size_t kPasswordBytes = 16;
 struct AccessSettings {
 	bool required = true;
-	std::string password;
+	std::string password;       // plaintext lives in process memory only (serves URLs)
+	std::string passwordHash;   // TASK 6: SHA-256 hex of the password (persisted)
+	std::string passwordBlob;   // TASK 6: DPAPI-protected password, base64 (persisted)
 	std::string sessionToken;
 };
 std::mutex g_accessMutex;
@@ -92,6 +96,105 @@ std::string GeneratePassword()
 	return password;
 }
 
+// ---------------------------------------------------------------------------
+// TASK 6 (opsec): the web-radar access file never stores the password as
+// plaintext. The on-disk record keeps a SHA-256 hash used for constant-time
+// verification plus a per-user DPAPI blob so the overlay can still serve
+// password-bearing URLs after a restart. Binding defaults to 127.0.0.1;
+// exposing the LAN requires an explicit opt-in AND a password.
+// ---------------------------------------------------------------------------
+bool ConstantTimeEquals(std::string_view a, std::string_view b); // defined below
+bool LanAccess()
+{
+	return ConfigInstance.Radar.WebRadarAllowLan;
+}
+
+std::string Sha256Hex(std::string_view data)
+{
+	BCRYPT_ALG_HANDLE alg = nullptr;
+	if (BCryptOpenAlgorithmProvider(&alg, BCRYPT_SHA256_ALGORITHM, nullptr, 0) != 0)
+		return {};
+	struct AlgCloser { BCRYPT_ALG_HANDLE h; ~AlgCloser() { BCryptCloseAlgorithmProvider(h, 0); } } algCloser{ alg };
+	BCRYPT_HASH_HANDLE hash = nullptr;
+	if (BCryptCreateHash(alg, &hash, nullptr, 0, nullptr, 0, 0) != 0)
+		return {};
+	struct HashCloser { BCRYPT_HASH_HANDLE h; ~HashCloser() { BCryptDestroyHash(h); } } hashCloser{ hash };
+	if (!data.empty() &&
+		BCryptHashData(hash, reinterpret_cast<PUCHAR>(const_cast<char*>(data.data())),
+			static_cast<ULONG>(data.size()), 0) != 0)
+		return {};
+	std::array<BYTE, 32> digest{};
+	if (BCryptFinishHash(hash, digest.data(), static_cast<ULONG>(digest.size()), 0) != 0)
+		return {};
+	constexpr char hex[] = "0123456789abcdef";
+	std::string out;
+	out.reserve(digest.size() * 2);
+	for (const auto byte : digest) {
+		out.push_back(hex[byte >> 4]);
+		out.push_back(hex[byte & 0x0f]);
+	}
+	return out;
+}
+
+std::string Base64Encode(const std::vector<BYTE>& data)
+{
+	if (data.empty()) return {};
+	DWORD size = 0;
+	if (!CryptBinaryToStringA(data.data(), static_cast<DWORD>(data.size()),
+		CRYPT_STRING_BASE64 | CRYPT_STRING_NOCRLF, nullptr, &size) || size == 0)
+		return {};
+	std::string out(size, '\0');
+	if (!CryptBinaryToStringA(data.data(), static_cast<DWORD>(data.size()),
+		CRYPT_STRING_BASE64 | CRYPT_STRING_NOCRLF, out.data(), &size))
+		return {};
+	out.resize(size);
+	return out;
+}
+
+std::vector<BYTE> Base64Decode(std::string_view text)
+{
+	std::vector<BYTE> out;
+	if (text.empty()) return out;
+	DWORD size = 0;
+	if (!CryptStringToBinaryA(text.data(), static_cast<DWORD>(text.size()),
+		CRYPT_STRING_BASE64 | CRYPT_STRING_NOCRLF, nullptr, &size, nullptr, nullptr) || size == 0)
+		return out;
+	out.resize(size);
+	if (!CryptStringToBinaryA(text.data(), static_cast<DWORD>(text.size()),
+		CRYPT_STRING_BASE64 | CRYPT_STRING_NOCRLF, out.data(), &size, nullptr, nullptr))
+		return {};
+	out.resize(size);
+	return out;
+}
+
+std::string ProtectSecret(std::string_view plain)
+{
+	DATA_BLOB in{}, out{};
+	in.pbData = reinterpret_cast<BYTE*>(const_cast<char*>(plain.data()));
+	in.cbData = static_cast<DWORD>(plain.size());
+	if (!CryptProtectData(&in, L"HK.web-radar", nullptr, nullptr, nullptr,
+		CRYPTPROTECT_UI_FORBIDDEN, &out))
+		return {};
+	std::vector<BYTE> bytes(out.pbData, out.pbData + out.cbData);
+	LocalFree(out.pbData);
+	return Base64Encode(bytes);
+}
+
+std::string UnprotectSecret(std::string_view blob)
+{
+	const auto bytes = Base64Decode(blob);
+	if (bytes.empty()) return {};
+	DATA_BLOB in{}, out{};
+	in.pbData = const_cast<BYTE*>(bytes.data());
+	in.cbData = static_cast<DWORD>(bytes.size());
+	if (!CryptUnprotectData(&in, nullptr, nullptr, nullptr, nullptr,
+		CRYPTPROTECT_UI_FORBIDDEN, &out))
+		return {};
+	std::string plain(reinterpret_cast<const char*>(out.pbData), out.cbData);
+	LocalFree(out.pbData);
+	return plain;
+}
+
 bool SaveAccessLocked(const AccessSettings& settings)
 {
 	const auto path = AccessSettingsPath();
@@ -102,7 +205,12 @@ bool SaveAccessLocked(const AccessSettings& settings)
 
 	auto tempPath = path;
 	tempPath += L"." + std::to_wstring(GetCurrentProcessId()) + L".tmp";
-	const json data = { { "requirePassword", settings.required }, { "password", settings.password } };
+	// TASK 6: v2 record - hash + DPAPI blob only, never the plaintext.
+	const json data = {
+		{ "requirePassword", settings.required },
+		{ "passwordSha256", settings.passwordHash },
+		{ "passwordProtected", settings.passwordBlob }
+	};
 	std::ofstream out(tempPath, std::ios::binary | std::ios::trunc);
 	out << data.dump(2);
 	out.close();
@@ -112,27 +220,61 @@ bool SaveAccessLocked(const AccessSettings& settings)
 	return false;
 }
 
+AccessSettings MakeAccessLocked(bool required, std::string password)
+{
+	AccessSettings settings;
+	settings.required = required;
+	settings.password = std::move(password);
+	settings.passwordHash = Sha256Hex(settings.password);
+	settings.passwordBlob = ProtectSecret(settings.password);
+	settings.sessionToken = GeneratePassword();
+	return settings;
+}
+
 bool LoadAccessLocked()
 {
-	if (!g_access.password.empty()) return true;
+	if (!g_access.passwordHash.empty()) return true;
 	const auto path = AccessSettingsPath();
 	if (path.empty()) return false;
 	{
 		std::ifstream in(path);
 		if (in) {
 			const auto data = json::parse(in, nullptr, false);
-			if (data.is_object() && data.contains("requirePassword") && data["requirePassword"].is_boolean() &&
-				data.contains("password") && data["password"].is_string()) {
-				const auto& password = data["password"].get_ref<const std::string&>();
-				if (ValidPassword(password)) {
-					g_access = { data["requirePassword"].get<bool>(), password, GeneratePassword() };
-					return true;
+			if (data.is_object() && data["requirePassword"].is_boolean()) {
+				const bool required = data["requirePassword"].get<bool>();
+				// TASK 6 hardened record (v2): hash + DPAPI blob, no plaintext.
+				if (data["passwordSha256"].is_string() && data["passwordProtected"].is_string()) {
+					AccessSettings settings;
+					settings.required = required;
+					settings.passwordHash = data["passwordSha256"].get<std::string>();
+					settings.passwordBlob = data["passwordProtected"].get<std::string>();
+					if (settings.passwordHash.size() == 64 && !settings.passwordBlob.empty()) {
+						settings.password = UnprotectSecret(settings.passwordBlob);
+						if (ValidPassword(settings.password) && !settings.passwordHash.empty() &&
+							ConstantTimeEquals(Sha256Hex(settings.password), settings.passwordHash)) {
+							settings.sessionToken = GeneratePassword();
+							g_access = std::move(settings);
+							return true;
+						}
+					}
+				}
+				// TASK 6 legacy record (v1) with a plaintext field: migrate it to
+				// the hardened format on first run, then drop the plaintext.
+				if (data["password"].is_string()) {
+					const auto& legacy = data["password"].get_ref<const std::string&>();
+					if (ValidPassword(legacy)) {
+						AccessSettings migrated = MakeAccessLocked(required, legacy);
+						if (ValidPassword(migrated.password) && SaveAccessLocked(migrated)) {
+							g_access = std::move(migrated);
+							return true;
+						}
+					}
 				}
 			}
 		}
 	}
 
-	AccessSettings defaults{ true, GeneratePassword(), GeneratePassword() };
+	AccessSettings defaults = MakeAccessLocked(true, GeneratePassword());
 	if (defaults.password.empty() || defaults.sessionToken.empty() || !SaveAccessLocked(defaults)) return false;
 	g_access = std::move(defaults);
 	return true;
@@ -151,7 +293,12 @@ bool ApplyAccessLocked(AccessSettings settings)
 {
 	if (settings.sessionToken.empty())
 		settings.sessionToken = GeneratePassword();
-	if (!SaveAccessLocked(settings)) return false;
+	// TASK 6: recompute the persisted hash/blob from the plaintext on every
+	// change; the plaintext itself never reaches the access file.
+	settings.passwordHash = Sha256Hex(settings.password);
+	settings.passwordBlob = ProtectSecret(settings.password);
+	if (!ValidPassword(settings.password) || settings.passwordHash.size() != 64 ||
+		settings.passwordBlob.empty() || !SaveAccessLocked(settings)) return false;
 	g_access = std::move(settings);
 	DisconnectClientsLocked();
 	return true;
@@ -216,18 +363,28 @@ bool AuthorizeTarget(SOCKET client, std::string_view method, std::string& target
 {
 	issueSessionCookie.clear();
 	std::lock_guard<std::mutex> lock(g_accessMutex);
-	passwordRequired = g_access.required;
+	passwordRequired = g_access.required || LanAccess();
 	if (passwordRequired) {
 		const bool cookieOk = !g_access.sessionToken.empty() &&
 			ConstantTimeEquals(sessionCookie, g_access.sessionToken);
-		const std::size_t end = kPasswordPath.size() + g_access.password.size();
-		const bool pathHasPrefix = !g_access.password.empty() &&
-			target.starts_with(kPasswordPath) && target.size() > end && target[end] == '/';
-		const bool pathOk = pathHasPrefix &&
-			ConstantTimeEquals(std::string_view(target).substr(kPasswordPath.size(), g_access.password.size()),
-				g_access.password);
+		// TASK 6: hash whatever the client presented and compare the digests.
+		// Path shape: /r/<password>/<request>. Presentation must still satisfy
+		// the length/alphabet rules so oversized junk never reaches hashing.
+		std::string_view presented;
+		std::size_t consumed = 0;
+		if (target.starts_with(kPasswordPath)) {
+			const std::size_t begin = kPasswordPath.size();
+			const std::size_t slash = target.find('/', begin);
+			if (slash != std::string_view::npos) {
+				presented = target.substr(begin, slash - begin);
+				consumed = slash;
+			}
+		}
+		const bool pathOk = !presented.empty() && presented.size() <= MaxPasswordLength &&
+			!g_access.passwordHash.empty() &&
+			ConstantTimeEquals(Sha256Hex(presented), g_access.passwordHash);
 		if (pathOk) {
-			target.erase(0, end);
+			target.erase(0, consumed);
 			if (target == "/" && method == "GET" && !g_access.sessionToken.empty())
 				issueSessionCookie = g_access.sessionToken;
 		} else if (!cookieOk) {
@@ -1700,7 +1857,9 @@ void RunServerLoop(int port)
 
 	sockaddr_in serverAddr{};
 	serverAddr.sin_family = AF_INET;
-	serverAddr.sin_addr.s_addr = INADDR_ANY;
+	// TASK 6: loopback-only by default; listening on every interface is an
+	// explicit opt-in (Radar > Web Radar > Allow LAN Devices).
+	serverAddr.sin_addr.s_addr = LanAccess() ? INADDR_ANY : htonl(INADDR_LOOPBACK);
 	serverAddr.sin_port = htons(static_cast<u_short>(port));
 
 	if (bind(listenSock, (sockaddr*)&serverAddr, sizeof(serverAddr)) == SOCKET_ERROR) {
@@ -1724,7 +1883,8 @@ void RunServerLoop(int port)
 		g_listenSocket = listenSock;
 	}
 
-	printf("[WebRadar] Server listening on http://localhost:%d\n", port);
+	printf("[WebRadar] Server listening on http://%s:%d\n",
+		LanAccess() ? "0.0.0.0 (LAN)" : "localhost", port);
 
 	while (g_serverRunning.load()) {
 		SOCKET activeListen = INVALID_SOCKET;
@@ -1831,13 +1991,15 @@ int GetPort()
 bool RequiresPassword()
 {
 	std::lock_guard<std::mutex> lock(g_accessMutex);
-	return g_access.required;
+	return g_access.required || LanAccess();
 }
 
 bool SetPasswordRequired(bool required)
 {
 	std::lock_guard<std::mutex> lock(g_accessMutex);
-	if (!LoadAccessLocked()) return false;
+	// TASK 6: LAN exposure always requires a password; treat the disable
+	// request as a no-op success (authorization derives the rule).
+	if (!required && LanAccess()) return true;
 	return g_access.required == required || ApplyAccessLocked({ required, g_access.password });
 }
 
@@ -1884,7 +2046,8 @@ std::string GetUrl()
 {
 	std::lock_guard<std::mutex> lock(g_accessMutex);
 	const auto base = "http://localhost:" + std::to_string(GetPort());
-	if (!g_access.required) return base;
+	// TASK 6: LAN exposure forces the password into the URL as well.
+	if (!g_access.required && !LanAccess()) return base;
 	if (g_access.password.empty()) return {};
 	return base + std::string(kPasswordPath) + g_access.password + "/";
 }

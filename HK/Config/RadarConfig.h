@@ -40,6 +40,7 @@ public:
 	// Web Radar (Localhost browser popout)
 	bool WebRadarEnabled = true;
 	int WebRadarPort = 8888;
+	bool WebRadarAllowLan = false; // TASK 6: bind 0.0.0.0 instead of 127.0.0.1 (password forced)
 	bool AutoMapSelect = true;
 	bool WebRadarRotateWithPlayer = false;
 	bool WebRadarFollowPlayer = true;

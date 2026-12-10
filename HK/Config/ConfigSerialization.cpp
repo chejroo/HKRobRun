@@ -468,6 +468,7 @@ json SerializeOverlay(const OverlayConfig& c)
 	s[LIT("CustomCameraDistance")] = c.CustomCameraDistance;
 	s[LIT("CameraDistance")] = c.CameraDistance;
 	s[LIT("FovChanger")] = c.FovChanger;
+	s[LIT("DebugConsole")] = c.DebugConsole;
 	s[LIT("CameraFov")] = c.CameraFov;
 	s[LIT("FontName")] = c.FontName;
 	s[LIT("MenuWindow")] = SerializeWindowPlacement(c.MenuWindow);
@@ -534,6 +535,7 @@ void DeserializeOverlay(OverlayConfig& c, const json& j)
 	c.CameraDistance = s.value(LIT("CameraDistance"), c.CameraDistance);
 	c.FovChanger = s.value(LIT("FovChanger"), c.FovChanger);
 	if (s.contains(LIT("fov_on"))) c.FovChanger = s.value(LIT("fov_on"), c.FovChanger);
+	c.DebugConsole = s.value(LIT("DebugConsole"), c.DebugConsole);
 	c.CameraFov = s.value(LIT("CameraFov"), c.CameraFov);
 	if (s.contains(LIT("fov_value"))) c.CameraFov = s.value(LIT("fov_value"), c.CameraFov);
 	c.FontName = s.value(LIT("FontName"), c.FontName);
@@ -1064,6 +1066,7 @@ json SerializeRadar(const RadarConfig& c)
 	s[LIT("PopoutH")] = c.PopoutH;
 	s[LIT("WebRadarEnabled")] = c.WebRadarEnabled;
 	s[LIT("WebRadarPort")] = c.WebRadarPort;
+	s[LIT("WebRadarAllowLan")] = c.WebRadarAllowLan;
 	s[LIT("AutoMapSelect")] = c.AutoMapSelect;
 	s[LIT("WebRadarRotateWithPlayer")] = c.WebRadarRotateWithPlayer;
 	s[LIT("WebRadarFollowPlayer")] = c.WebRadarFollowPlayer;
@@ -1132,6 +1135,7 @@ void DeserializeRadar(RadarConfig& c, const json& j)
 	c.PopoutH = s.value(LIT("PopoutH"), c.PopoutH);
 	c.WebRadarEnabled = s.value(LIT("WebRadarEnabled"), c.WebRadarEnabled);
 	c.WebRadarPort = s.value(LIT("WebRadarPort"), c.WebRadarPort);
+	c.WebRadarAllowLan = s.value(LIT("WebRadarAllowLan"), c.WebRadarAllowLan);
 	c.AutoMapSelect = s.value(LIT("AutoMapSelect"), c.AutoMapSelect);
 	c.WebRadarRotateWithPlayer = s.value(LIT("WebRadarRotateWithPlayer"), c.WebRadarRotateWithPlayer);
 	c.WebRadarFollowPlayer = s.value(LIT("WebRadarFollowPlayer"), c.WebRadarFollowPlayer);

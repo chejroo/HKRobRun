@@ -440,13 +440,6 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int)
 	SetUnhandledExceptionFilter(UnhandledCrashFilter);
 	std::set_terminate(TerminateHandler);
 	_set_se_translator(SeTranslator);
-	AllocConsole();
-	FILE* fDummy;
-	freopen_s(&fDummy, "CONIN$", "r", stdin);
-	freopen_s(&fDummy, "CONOUT$", "w", stderr);
-	freopen_s(&fDummy, "CONOUT$", "w", stdout);
-	SetConsoleCtrlHandler(ConsoleCtrlHandler, TRUE);
-	printf("HK - starting...\n");
 	Diag("=== HK starting (pid %lu) ===", GetCurrentProcessId());
 	DLOG("=== WinMain entry ===");
 	const Perf::Capture perfCapture;
@@ -467,6 +460,16 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int)
 	// Apply saved settings before starting background threads or drawing the menu.
 	SetStage("config");
 	ConfigFile::Load();
+	// TASK 6: the debug console ships default-off; enable in Settings > Overlay.
+	if (ConfigInstance.Overlay.DebugConsole) {
+		AllocConsole();
+		FILE* fDummy;
+		freopen_s(&fDummy, "CONIN$", "r", stdin);
+		freopen_s(&fDummy, "CONOUT$", "w", stderr);
+		freopen_s(&fDummy, "CONOUT$", "w", stdout);
+		SetConsoleCtrlHandler(ConsoleCtrlHandler, TRUE);
+		printf("HK - starting...\n");
+	}
 	HouseExport::SetAutoExport(ConfigInstance.World.HouseAutoExport);
 	HouseExport::SetGrowRoomPlantLevels(ConfigInstance.World.ShowGrowRoomPlantLevels);
 	// TASK 1: central write coordinator. Boots with MemWriteMaster OFF; claims
