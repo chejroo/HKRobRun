@@ -5,7 +5,11 @@ Artifact under test: `_upload/HK.zip` — first verify
 `SHA256 = 4EB06B80464047EF94C00147A3D55A10C1C33D2EBECFBDB5D73D5BFEC66517BF`.
 
 ## 0. Package integrity
-- [ ] Recompute the zip hash; it matches the value above.
+- [ ] Automated: `powershell -File tools\release\verify_package.ps1 -ExpectedHash <zip hash>`
+      → covers zip hash, per-file MANIFEST.txt comparison, .pdb/info.db
+      hygiene, HK.exe identity strings scan and layout spot-check
+      (exit 0 = sections 0, the objective parts of section 6, and layout pass).
+- [ ] Recompute the zip hash manually once; it matches the value above.
 - [ ] Unzip to a fresh folder; every file's SHA-256 equals the corresponding
       `MANIFEST.txt` entry (`Get-FileHash -Algorithm SHA256`).
 - [ ] Folder layout: `HK.exe`, `MANIFEST.txt`, `vmm.dll`, `leechcore.dll`,
