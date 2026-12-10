@@ -88,6 +88,9 @@ public:
 	int PanicBinding = Hotkey::Off;
 	int ReattachBinding = Hotkey::Off;
 	bool MemWriteMaster = false;     // master gate: must be true for any DMA memory write feature to run
+	                                 // NON-PERSISTENT: every session boots with it OFF; only a manual
+	                                 // menu action raises it (see ConfigSerialization.cpp).
+	bool WriteAuditLogCsv = true;    // append every gated write to audit.csv in the profile dir
 	bool CustomCameraDistance = false; // extended third-person camera
 	float CameraDistance = 3.5f;     // follow distance in meters (1.0 - 15.0)
 	bool FovChanger = false;         // override Cinemachine virtual camera FOV

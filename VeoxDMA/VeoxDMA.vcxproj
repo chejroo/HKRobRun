@@ -119,6 +119,7 @@ if exist "$(SolutionDir)tools\abcurves_continuous.bin" copy /y "$(SolutionDir)to
     <ClCompile Include="Overlay\OverlayNotify.cpp" />
     <ClCompile Include="Main.cpp" />
     <ClCompile Include="Memory\Memory.cpp" />
+    <ClCompile Include="Memory\WriteGate.cpp" />
     <ClCompile Include="Misc\CheatFunction.cpp" />
     <ClCompile Include="Misc\Input.cpp" />
     <ClCompile Include="Misc\Perf.cpp" />
@@ -222,6 +223,7 @@ if exist "$(SolutionDir)tools\abcurves_continuous.bin" copy /y "$(SolutionDir)to
     <ClInclude Include="Misc\CheatFunction.h" />
     <ClInclude Include="Misc\Colour.h" />
     <ClInclude Include="Memory\Memory.h" />
+    <ClInclude Include="Memory\WriteGate.h" />
     <ClInclude Include="Misc\Input.h" />
     <ClInclude Include="Misc\Pch\Pch.h" />
     <ClInclude Include="Misc\Diag.h" />

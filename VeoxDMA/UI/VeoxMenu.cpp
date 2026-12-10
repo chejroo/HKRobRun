@@ -3669,6 +3669,11 @@ void DrawMiscGameplay()
 		if (ConfigInstance.Overlay.FovChanger)
 			SliderFloatRow("Camera FOV", &ConfigInstance.Overlay.CameraFov, 30.0f, 140.0f, " deg");
 		ToggleRow("Instant Loot", &ConfigInstance.World.InstantLoot, true);
+		if (ConfigInstance.World.InstantLoot)
+		{
+			HotkeyRow("Instant Loot Trigger", ConfigInstance.World.InstantLootBinding, Hotkey::AllowOff, true);
+			Note("Manual trigger only: hold the key to arm a 2 s loot-reveal window.");
+		}
 		ToggleRow("Instant Safe & Door Unlock", &ConfigInstance.World.InstantUnlock, true);
 		ToggleRow("Hide Default Crosshair", &ConfigInstance.Aim.HideCrosshair, true);
 		EndCard();

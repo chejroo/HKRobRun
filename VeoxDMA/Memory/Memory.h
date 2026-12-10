@@ -1,5 +1,6 @@
 #pragma once
 #include "pch.h"
+#include "WriteGate.h"
 #include <atomic>
 #include <mutex>
 #include <unordered_map>
@@ -169,6 +170,13 @@ public:
 	// ExecuteWriteScatter / ExecuteScatterWrite.
 	static bool IsMemWriteMasterEnabled();
 
+	// Pure-read lockdown (TASK 1): when armed, EVERY write path (Write,
+	// WriteRestore, scatter writes) no-ops. Forced automatically on attach
+	// when the game build fingerprint mismatches or cannot be verified, and
+	// released only by an explicit menu re-arm or a restart.
+	static void SetPureReadMode(bool enabled, const char* reason);
+	static bool IsPureReadMode();
+
 	/**
 	 * \brief Writes memory to the process (blocked unless MemWriteMaster is on)
 	 * \param address The address to write to
@@ -328,7 +336,12 @@ public:
 		if (!ok)
 		{
 			//	LOG("failed to prepare scatter write at 0x%p\n", addr);
+			return false;
 		}
+		// Audit preparation only; a failed execution is attributed by
+		// ExecuteScatterWrite/ExecuteWriteScatter (whole transaction).
+		WriteGate::AuditWrite(true, addr, static_cast<unsigned>(sizeof(value)),
+			&value, nullptr);
 		return ok;
 	}
 

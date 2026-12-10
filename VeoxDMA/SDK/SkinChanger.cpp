@@ -6,6 +6,7 @@
 #include "Il2Cpp.h"
 #include "../Config/ConfigInstance.h"
 #include "../Memory/Memory.h"
+#include "../Memory/WriteGate.h"
 #include "../Overlay/Overlay.h"
 #include <algorithm>
 #include <atomic>
@@ -810,7 +811,7 @@ static void Tick()
         if (const char* why = ResolveContext(*snap, ctx)) {
             // Swaps stay while enabled (the lookups outlive a match); turning
             // the changer off restores them even outside a match.
-            if (!ConfigInstance.Overlay.MemWriteMaster || !ConfigInstance.Skin.Enabled) { RestoreAll(); RestoreWeapons(); }
+            if (!WriteGate::Granted("skin_changer")) { RestoreAll(); RestoreWeapons(); }
             state.status = why;
             state.error = std::string(why) != "Not in a match";
             Publish(state);
@@ -828,7 +829,10 @@ static void Tick()
 
     state.inMatch = true;
     state.female = ctx.female;
-    const bool enabled = ConfigInstance.Overlay.MemWriteMaster && ConfigInstance.Skin.Enabled;
+    // TASK 1: the claim grant (master + Skin.Enabled + no panic + attached +
+    // not suspended) replaces the raw config conjunction.
+    const WriteGate::ScopedFeature featureScope("skin_changer");
+    const bool enabled = WriteGate::Granted("skin_changer");
     bool rebuild = false;
 
     for (int i = 0; i < kSlotCount; ++i) {
@@ -919,9 +923,11 @@ void Start()
     g_stop.store(false);
     g_thread = std::thread([] {
         while (!g_stop.load()) {
-            // Skip all DMA reads when the skin changer is off (or mem writes are disabled),
-            // nothing needs restoring, and the menu is closed so FPGA bandwidth stays free.
-            const bool wantActive = ConfigInstance.Overlay.MemWriteMaster && ConfigInstance.Skin.Enabled;
+            // Skip all DMA reads when the skin changer is off (or its write
+            // claim is not granted), nothing needs restoring, and the menu is
+            // closed so FPGA bandwidth stays free.
+            const bool wantActive =
+                WriteGate::Granted("skin_changer");
             if (!wantActive && !HasAnyActiveSwap() && !Overlay::MenuOpen()) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(250));
                 continue;

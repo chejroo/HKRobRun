@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "Memory.h"
+#include "WriteGate.h"
 #include "ConfigInstance.h"
 #include "Misc/Perf.h"
 
@@ -937,9 +938,34 @@ static bool ShouldLogWriteFailure()
 	return lastLogMs.compare_exchange_strong(previous, now, std::memory_order_relaxed);
 }
 
+// ---------------------------------------------------------------------------
+// TASK 1 write gates: pure-read lockdown + per-feature failure breaker +
+// audit attribution. Every write path below funnels through GatedWritePass /
+// GatedWriteFail so behaviour stays uniform.
+// ---------------------------------------------------------------------------
+static std::atomic<bool> g_pureReadMode{ false };
+
+void Memory::SetPureReadMode(bool enabled, const char* reason)
+{
+	if (enabled) {
+		// Flag first: from this store on, no modify-write may slip in.
+		g_pureReadMode.store(true, std::memory_order_release);
+		if (reason)
+			LOG("[Memory] PURE READ MODE: %s\n", reason);
+	}
+	else {
+		g_pureReadMode.store(false, std::memory_order_release);
+	}
+}
+
+bool Memory::IsPureReadMode()
+{
+	return g_pureReadMode.load(std::memory_order_acquire);
+}
+
 bool Memory::IsMemWriteMasterEnabled()
 {
-	return ConfigInstance.Overlay.MemWriteMaster;
+	return ConfigInstance.Overlay.MemWriteMaster && !g_pureReadMode.load(std::memory_order_acquire);
 }
 
 bool Memory::WriteRestore(uintptr_t address, void* buffer, size_t size) const
@@ -948,15 +974,20 @@ bool Memory::WriteRestore(uintptr_t address, void* buffer, size_t size) const
 	const int pid = this->GetPID();
 	if (!vh || pid <= 0 || !buffer || !size || size > MAXDWORD)
 		return false;
+	// TASK 1: restore writes are the sanctioned revert path, but even they
+	// stop cold once pure-read mode is armed.
+	if (Memory::IsPureReadMode())
+		return false;
 	if (!(address > 0x2000000 && address < 0x7FFFFFFFFFFF))
 		return false;
-	if (!VMMDLL_MemWrite(vh, pid, address, static_cast<PBYTE>(buffer), static_cast<DWORD>(size)))
+	const bool ok = VMMDLL_MemWrite(vh, pid, address, static_cast<PBYTE>(buffer), static_cast<DWORD>(size));
+	if (!ok)
 	{
 		if (ShouldLogWriteFailure())
 			LOG("[!] Failed to write Memory at 0x%p (further failures suppressed)\n", reinterpret_cast<void*>(address));
-		return false;
 	}
-	return true;
+	WriteGate::AuditWrite(ok, address, static_cast<unsigned>(size), buffer, nullptr);
+	return ok;
 }
 
 bool Memory::WriteRestore(uintptr_t address, void* buffer, size_t size, int pid) const
@@ -964,19 +995,25 @@ bool Memory::WriteRestore(uintptr_t address, void* buffer, size_t size, int pid)
 	VMM_HANDLE vh = this->vHandle.load(std::memory_order_acquire);
 	if (!vh || pid == 0 || !buffer || !size || size > MAXDWORD)
 		return false;
+	// TASK 1: pure-read also blocks the pid-explicit restore overload.
+	if (Memory::IsPureReadMode())
+		return false;
 	if (!(address > 0x2000000 && address < 0x7FFFFFFFFFFF))
 		return false;
-	if (!VMMDLL_MemWrite(vh, pid, address, static_cast<PBYTE>(buffer), static_cast<DWORD>(size)))
+	const bool ok = VMMDLL_MemWrite(vh, pid, address, static_cast<PBYTE>(buffer), static_cast<DWORD>(size));
+	if (!ok)
 	{
 		if (ShouldLogWriteFailure())
 			LOG("[!] Failed to write Memory at 0x%p (further failures suppressed)\n", reinterpret_cast<void*>(address));
-		return false;
 	}
-	return true;
+	WriteGate::AuditWrite(ok, address, static_cast<unsigned>(size), buffer, nullptr);
+	return ok;
 }
 
 bool Memory::Write(uintptr_t address, void* buffer, size_t size) const
 {
+	// TASK 1: central chokepoint. Blocked unless the master switch is on and
+	// pure-read mode is off (both fold into IsMemWriteMasterEnabled).
 	if (!IsMemWriteMasterEnabled())
 		return false;
 	return WriteRestore(address, buffer, size);
@@ -1203,6 +1240,7 @@ bool Memory::AddScatterWriteRequest(VMMDLL_SCATTER_HANDLE handle, uint64_t addre
 	{
 		return false;
 	}
+	WriteGate::AuditWrite(true, address, static_cast<unsigned>(size), buffer, nullptr);
 	return true;
 }
 bool Memory::ExecuteScatterWrite(VMMDLL_SCATTER_HANDLE handle)
@@ -1217,6 +1255,12 @@ bool Memory::ExecuteScatterWrite(VMMDLL_SCATTER_HANDLE handle)
 		return false;
 	}
 	const bool ok = VMMDLL_Scatter_Execute(handle) != 0;
+	if (!ok)
+	{
+		// Whole transaction failed: attribute it to the in-scope feature so
+		// the per-feature circuit breaker can suspend repeated offenders.
+		WriteGate::NoteActiveFeatureResult(false);
+	}
 	VMMDLL_Scatter_Clear(handle, pid, kFreshReadFlags);
 	return ok;
 }
@@ -1263,6 +1307,12 @@ bool Memory::ExecuteWriteScatter(VMMDLL_SCATTER_HANDLE handle, int pid)
 	}
 
 	const bool ok = VMMDLL_Scatter_Execute(handle) != 0;
+	if (!ok)
+	{
+		// Whole transaction failed: attribute it to the in-scope feature so
+		// the per-feature circuit breaker can suspend repeated offenders.
+		WriteGate::NoteActiveFeatureResult(false);
+	}
 	VMMDLL_Scatter_Clear(handle, pid, kFreshReadFlags);
 	return ok;
 }

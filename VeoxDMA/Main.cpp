@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "Memory.h"
+#include "WriteGate.h"
 #include "CheatFunction.h"
 #include "CameraFinder.h"
 #include "RobRunReader.h"
@@ -205,16 +206,28 @@ static bool AttachGame()
 	SetStage("attach:build");
 	const auto fingerprint = Il2Cpp::VerifyFingerprint(gaBase);
 	if (fingerprint == Il2Cpp::BuildFingerprint::Mismatch)
-		Diag("attach warning: unsupported game build (GameAssembly PE fingerprint mismatch); continuing");
+	{
+		// TASK 1: unsupported build => the overlay keeps reading (ESP, radar,
+		// menus) but every writer stays off. No dead-ends, no crashes.
+		Diag("attach warning: unsupported game build (GameAssembly PE fingerprint mismatch); forcing pure-read mode");
+		WriteGate::ForcePureRead("build mismatch");
+	}
 	else if (fingerprint == Il2Cpp::BuildFingerprint::Unavailable)
-		Diag("attach warning: could not verify game build (GameAssembly PE header unavailable); continuing");
+	{
+		Diag("attach warning: could not verify game build (GameAssembly PE header unavailable); forcing pure-read mode");
+		WriteGate::ForcePureRead("build unverifiable");
+	}
 
 	SetStage("attach:reader");
 	{
 		std::lock_guard<std::mutex> lifecycle(g_lifecycleMutex);
 		CameraFinder::Init(unityBase);
 		RobRunReader::Init(gaBase, unityBase);
-		SkinChanger::Start();
+		// Guarded writer start path: never spawn the skin-changer worker on a
+		// build we could not verify. The WriteGate claim re-enables it once
+		// its desire evaluates true on a clean session.
+		if (fingerprint == Il2Cpp::BuildFingerprint::Match)
+			SkinChanger::Start();
 	}
 	printf("GameAssembly @ 0x%llX | UnityPlayer @ 0x%llX\n", gaBase, unityBase);
 	Diag("attached: GameAssembly=0x%llX UnityPlayer=0x%llX", (unsigned long long)gaBase, (unsigned long long)unityBase);
@@ -268,6 +281,69 @@ void RequestReattach()
 }
 
 static bool g_ignoreBvhSurfacePressed = false;
+
+// ---------------------------------------------------------------------------
+// TASK 1: register every writing feature with the central WriteGate. Claims
+// are static; desires re-evaluate on every worker tick. The overlay boots
+// with MemWriteMaster OFF, so none of these can grant until the user raises
+// the master switch in the menu for the current session.
+// ---------------------------------------------------------------------------
+static void RegisterWriteGateClaims()
+{
+	WriteGate::Register({
+		"fov_changer", "CinemachineVirtualCamera",
+		[] {
+			return ConfigInstance.Overlay.MemWriteMaster &&
+				ConfigInstance.Overlay.FovChanger && !ConfigInstance.Overlay.PanicMode;
+		},
+		nullptr,
+		[] { FovChanger::Restore(); } // revert modified FOV when revoked
+	});
+	WriteGate::Register({
+		"instant_loot", "InventoryRevealViewDescriptions",
+		[] {
+			return ConfigInstance.Overlay.MemWriteMaster && ConfigInstance.World.InstantLoot;
+		},
+		nullptr, nullptr
+	});
+	WriteGate::Register({
+		"instant_unlock", "SafeDoorModel",
+		[] {
+			return ConfigInstance.Overlay.MemWriteMaster && ConfigInstance.World.InstantUnlock;
+		},
+		nullptr, nullptr
+	});
+	WriteGate::Register({
+		"custom_camera", "BattleCameraModel",
+		[] {
+			return ConfigInstance.Overlay.MemWriteMaster && ConfigInstance.Overlay.CustomCameraDistance;
+		},
+		nullptr, nullptr
+	});
+	WriteGate::Register({
+		"recoil_assist", "RecoilModel",
+		[] {
+			return ConfigInstance.Overlay.MemWriteMaster &&
+				(ConfigInstance.Aim.DynamicRecoilCompensation || ConfigInstance.Aim.NoSpread);
+		},
+		nullptr, nullptr
+	});
+	WriteGate::Register({
+		"memory_aim", "BattleCameraModel",
+		[] {
+			return ConfigInstance.Overlay.MemWriteMaster && ConfigInstance.Aim.MemoryWrite;
+		},
+		nullptr, nullptr
+	});
+	WriteGate::Register({
+		"skin_changer", "CharacterCustomizationView",
+		[] {
+			return ConfigInstance.Overlay.MemWriteMaster && ConfigInstance.Skin.Enabled;
+		},
+		[] { SkinChanger::Start(); },
+		[] { SkinChanger::Stop(); } // worker exit path restores every swap
+	});
+}
 
 static void TickOverlay()
 {
@@ -358,6 +434,15 @@ static void TickOverlay()
 	}
 
 	const bool menuOpen = Overlay::MenuOpen();
+
+	// TASK 1: raising the master write switch manually is the sanctioned
+	// re-arm moment for suspended features (circuit breaker reset).
+	static bool wasMasterOn = false;
+	const bool masterOn = ConfigInstance.Overlay.MemWriteMaster;
+	if (masterOn && !wasMasterOn)
+		WriteGate::RearmAll();
+	wasMasterOn = masterOn;
+
 	static int previousSurfaceBinding = Hotkey::Off;
 	static bool surfaceKeyWasHeld = false;
 	const int surfaceBinding = ConfigInstance.Player.IgnoreBvhSurfaceBinding;
@@ -431,6 +516,10 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int)
 	ConfigFile::Load();
 	HouseExport::SetAutoExport(ConfigInstance.World.HouseAutoExport);
 	HouseExport::SetGrowRoomPlantLevels(ConfigInstance.World.ShowGrowRoomPlantLevels);
+	// TASK 1: central write coordinator. Boots with MemWriteMaster OFF; claims
+	// only grant once the user raises the master switch in the menu.
+	RegisterWriteGateClaims();
+	WriteGate::Init();
 	HouseExport::Start();
 	KillHistory::Start();
 	Diag("config loaded");
@@ -574,6 +663,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int)
 		// completion cannot restart the aim worker during teardown.
 		StopAttachLoop();
 		Aim::StopAimWorker();
+		WriteGate::Shutdown(); // revert every applied claim before teardown
 		ConfigFile::Save();
 		IconSprites::Shutdown();
 		WeaponSprites::Shutdown();
@@ -588,7 +678,14 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int)
 		}
 	};
 	callbacks.status = [] {
-		return g_attached.load(std::memory_order_acquire) ? std::string("Attached") : GetAttachStatus();
+		// TASK 1: surface the write-gate state so pure-read is never a
+		// silent dead-end (e.g. "Attached | read-only (build mismatch)").
+		const std::string gate = WriteGate::StatusText();
+		std::string status = g_attached.load(std::memory_order_acquire)
+			? std::string("Attached") : GetAttachStatus();
+		if (!gate.empty())
+			status += " | " + gate;
+		return status;
 	};
 
 	const int result = Overlay::Run(hInstance, L"VeoxDMA", L"VeoxDMA", callbacks);
@@ -597,6 +694,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int)
 	// the static destructor to terminate on.
 	StopAttachLoop();
 	Aim::StopAimWorker();
+	WriteGate::Shutdown(); // revert all applied claims, stop the worker
 	SkinChanger::Stop();
 	FovChanger::Reset();
 	RobRunReader::Shutdown();

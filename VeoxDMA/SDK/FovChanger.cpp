@@ -6,6 +6,7 @@
 #include "RobRunMemory.h"
 #include "Il2Cpp.h"
 #include "Memory.h"
+#include "WriteGate.h"
 #include "InputManager.h"
 #include "../Config/ConfigInstance.h"
 #include <algorithm>
@@ -215,8 +216,12 @@ bool IsHolding()
 void Tick()
 {
     std::lock_guard<std::mutex> lock(g_fovMutex);
-    const bool enabled = ConfigInstance.Overlay.MemWriteMaster &&
-        ConfigInstance.Overlay.FovChanger && !ConfigInstance.Overlay.PanicMode;
+    // TASK 1: the grant replaces the raw config check. Granted() refreshes
+    // this claim's watchdog heartbeat; a revocation (panic, disconnect,
+    // fingerprint mismatch, master off, watchdog breach) folds into the
+    // disabled branch below, which restores the captured originals.
+    const WriteGate::ScopedFeature featureScope("fov_changer");
+    const bool enabled = WriteGate::Granted("fov_changer");
     const float fovVal = std::clamp(ConfigInstance.Overlay.CameraFov, 20.0f, 160.0f);
 
     const auto snap = RobRunReader::GetSnapshot();

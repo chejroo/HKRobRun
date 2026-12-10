@@ -1,5 +1,6 @@
 #pragma once
 #include "pch.h"
+#include "../Input/Hotkey.h"
 
 class WorldConfig
 {
@@ -29,6 +30,7 @@ public:
 	int MinValueFilter = 0;
 
 	bool InstantLoot = false;
+	int InstantLootBinding = Hotkey::Off;  // TASK 1: manual trigger for instant loot
 	bool InstantUnlock = false;
 	bool UnrevealedLootLabels = false;
 	bool GoldKeyDoors = false;

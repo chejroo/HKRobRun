@@ -8,6 +8,7 @@
 #include "RobRunMemory.h"
 #include "Il2Cpp.h"
 #include "Memory.h"
+#include "WriteGate.h"
 #include "DeviceSession.h"
 #include "EspDraw.h"
 #include "ABCurves/ABCurvesPlanner.h"
@@ -1529,6 +1530,8 @@ struct InstantLootState {
 };
 
 InstantLootState g_instantLoot;
+std::uint64_t g_instantLootArmedUntilMs = 0;   // manual trigger window
+bool g_instantLootTriggerWasHeld = false;
 
 bool IsReasonableDuration(float v)
 {
@@ -1634,7 +1637,20 @@ static void TickInstantLoot()
         g_instantLoot.battleModel = bm;
     }
 
-    if (!ConfigInstance.Overlay.MemWriteMaster || !ConfigInstance.World.InstantLoot) {
+    // TASK 1: manual trigger only — the passive in-match auto-patch is gone.
+    // Holding the (optional) binding arms a 2 s interaction window; at most
+    // one reveal-duration patch lands per window (the patched re-check below
+    // throttles repeats to the same cadence).
+    const int binding = ConfigInstance.World.InstantLootBinding;
+    const bool validBinding = binding != Hotkey::Off;
+    const bool triggerHeld = validBinding && Held(binding, nullptr);
+    if (triggerHeld && !g_instantLootTriggerWasHeld)
+        g_instantLootArmedUntilMs = GetTickCount64() + 2000;
+    g_instantLootTriggerWasHeld = triggerHeld;
+
+    const WriteGate::ScopedFeature featureScope("instant_loot");
+    if (!WriteGate::Granted("instant_loot") ||
+        !validBinding || GetTickCount64() > g_instantLootArmedUntilMs) {
         RestoreInstantLoot();
         return;
     }
@@ -1674,7 +1690,10 @@ static bool ReadPtrFreshSafe(std::uintptr_t addr, std::uintptr_t& out);
 
 static void TickInstantUnlock()
 {
-    if (!ConfigInstance.Overlay.MemWriteMaster || !ConfigInstance.World.InstantUnlock) return;
+    // TASK 1: grant replaces the raw config conjunction; a revoked claim
+    // (panic/disconnect/pure-read) simply stops the writer.
+    if (!WriteGate::Granted("instant_unlock")) return;
+    const WriteGate::ScopedFeature featureScope("instant_unlock");
     const auto snap = RobRunReader::GetSnapshot();
     const std::uint64_t now = GetTickCount64();
     if (!CanSafelyWriteSession(snap, now)) return;
@@ -1763,7 +1782,8 @@ static void TickCustomCamera()
         if (snap) g_customCam.sessionGen = snap->sessionGeneration;
     }
 
-    if (!ConfigInstance.Overlay.MemWriteMaster || !ConfigInstance.Overlay.CustomCameraDistance) {
+    const WriteGate::ScopedFeature featureScope("custom_camera");
+    if (!WriteGate::Granted("custom_camera")) {
         if (g_customCam.applied && g_customCam.captured &&
             CanSafelyWriteSession(snap, now) && snap->cameraModel == g_customCam.cameraModel) {
             std::uintptr_t liveCam = 0;
@@ -2831,6 +2851,15 @@ void Tick()
 
     // -------- Memory Aim: write camera angles over DMA -------------------
     if (cfg.AimType == 0 && cfg.MemoryWrite && ConfigInstance.Overlay.MemWriteMaster) {
+        // TASK 1: attribute every angle write to the memory_aim claim and stop
+        // the writer entirely when the gate revoked it (pure-read, panic,
+        // disconnect, suspension). No silent dead-ends: dbg shows the reason.
+        if (!WriteGate::Granted("memory_aim")) {
+            stopAiming();
+            dbg.reason = "write gate closed";
+            return;
+        }
+        const WriteGate::ScopedFeature featureScope("memory_aim");
         stopAiming();
         dbg.writeMode = true;
 
@@ -3472,7 +3501,12 @@ void StopRecoilWorker()
 void TickRecoilSpread()
 {
     const auto& cfg = ConfigInstance.Aim;
-    if (!ConfigInstance.Overlay.MemWriteMaster || (!cfg.NoSpread && !cfg.DynamicRecoilCompensation))
+    // TASK 1: the recoil/spread writer runs only under an approved claim; a
+    // revoked grant (pure-read, suspension, master off) halts it.
+    if (!WriteGate::Granted("recoil_assist"))
+        return;
+    const WriteGate::ScopedFeature featureScope("recoil_assist");
+    if (!cfg.NoSpread && !cfg.DynamicRecoilCompensation)
         return;
 
     const auto snapshot = RobRunReader::GetSnapshot();

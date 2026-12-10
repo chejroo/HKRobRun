@@ -462,7 +462,9 @@ json SerializeOverlay(const OverlayConfig& c)
 	s[LIT("PanicMode")] = c.PanicMode;
 	s[LIT("PanicBinding")] = c.PanicBinding;
 	s[LIT("ReattachBinding")] = c.ReattachBinding;
-	s[LIT("MemWriteMaster")] = c.MemWriteMaster;
+	// MemWriteMaster is deliberately NOT serialized: the write gate always
+	// boots OFF and must be raised manually per session (TASK 1).
+	s[LIT("WriteAuditLogCsv")] = c.WriteAuditLogCsv;
 	s[LIT("CustomCameraDistance")] = c.CustomCameraDistance;
 	s[LIT("CameraDistance")] = c.CameraDistance;
 	s[LIT("FovChanger")] = c.FovChanger;
@@ -525,7 +527,9 @@ void DeserializeOverlay(OverlayConfig& c, const json& j)
 	c.PanicMode = s.value(LIT("PanicMode"), c.PanicMode);
 	c.PanicBinding = Hotkey::Read(s, LIT("PanicBinding"), LIT("PanicKey"), Hotkey::LegacyPanic, Hotkey::Off, Hotkey::AllowOff);
 	c.ReattachBinding = Hotkey::Read(s, LIT("ReattachBinding"), LIT("ReattachKey"), Hotkey::LegacyUtility, Hotkey::Off, Hotkey::AllowOff);
-	c.MemWriteMaster = s.value(LIT("MemWriteMaster"), false);
+	// MemWriteMaster always deserializes to false (non-persistent master gate).
+	c.MemWriteMaster = false;
+	c.WriteAuditLogCsv = s.value(LIT("WriteAuditLogCsv"), c.WriteAuditLogCsv);
 	c.CustomCameraDistance = s.value(LIT("CustomCameraDistance"), c.CustomCameraDistance);
 	c.CameraDistance = s.value(LIT("CameraDistance"), c.CameraDistance);
 	c.FovChanger = s.value(LIT("FovChanger"), c.FovChanger);
@@ -581,6 +585,7 @@ json SerializeWorld(const WorldConfig& c)
 	s[LIT("FontSize")] = c.FontSize;
 	s[LIT("MinValueFilter")] = c.MinValueFilter;
 	s[LIT("InstantLoot")] = c.InstantLoot;
+	s[LIT("InstantLootBinding")] = c.InstantLootBinding;
 	s[LIT("UnrevealedLootLabels")] = c.UnrevealedLootLabels;
 	s[LIT("GoldKeyDoors")] = c.GoldKeyDoors;
 	s[LIT("PurpleKeyDoors")] = c.PurpleKeyDoors;
@@ -745,6 +750,7 @@ void DeserializeWorld(WorldConfig& c, const json& j)
 	c.FontSize = s.value(LIT("FontSize"), c.FontSize);
 	c.MinValueFilter = s.value(LIT("MinValueFilter"), c.MinValueFilter);
 	c.InstantLoot = s.value(LIT("InstantLoot"), c.InstantLoot);
+	c.InstantLootBinding = Hotkey::Read(s, LIT("InstantLootBinding"), LIT("InstantLootKey"), Hotkey::LegacyUtility, Hotkey::Off, Hotkey::AllowOff);
 	c.UnrevealedLootLabels = s.value(LIT("UnrevealedLootLabels"), false);
 	c.InstantUnlock = s.value(LIT("InstantUnlock"), c.InstantUnlock);
 
