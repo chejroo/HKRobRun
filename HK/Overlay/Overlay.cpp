@@ -435,7 +435,7 @@ void DrawDebugOverlay()
 		y += lineH;
 	};
 
-	line("VeoxDMA  Overlay  Debug", amber);
+	line("HK  Overlay  Debug", amber);
 	char capBuf[16];
 	if (g_frameCap > 0) std::snprintf(capBuf, sizeof(capBuf), "%d", g_frameCap);
 	else std::snprintf(capBuf, sizeof(capBuf), "off");
@@ -729,7 +729,7 @@ int Run(HINSTANCE instance, const wchar_t* title, const wchar_t* windowClass,
 	if (!RegisterClassEx(&wc))
 	{
 		MessageBoxW(nullptr, L"Could not register the overlay window class.",
-			L"VeoxDMA - Startup Failed", MB_OK | MB_ICONERROR | MB_TOPMOST);
+			L"HK - startup failed", MB_OK | MB_ICONERROR | MB_TOPMOST);
 		return -1;
 	}
 
@@ -740,7 +740,7 @@ int Run(HINSTANCE instance, const wchar_t* title, const wchar_t* windowClass,
 	if (!hWnd)
 	{
 		MessageBoxW(nullptr, L"Could not create the overlay window.",
-			L"VeoxDMA - Startup Failed", MB_OK | MB_ICONERROR | MB_TOPMOST);
+			L"HK - startup failed", MB_OK | MB_ICONERROR | MB_TOPMOST);
 		UnregisterClass(windowClass, instance);
 		return -1;
 	}
@@ -750,7 +750,7 @@ int Run(HINSTANCE instance, const wchar_t* title, const wchar_t* windowClass,
 	if (!CreateDeviceD3D(hWnd))
 	{
 		MessageBoxW(nullptr, L"Could not create the Direct3D 11 device.",
-			L"VeoxDMA - Startup Failed", MB_OK | MB_ICONERROR | MB_TOPMOST);
+			L"HK - startup failed", MB_OK | MB_ICONERROR | MB_TOPMOST);
 		CleanupDeviceD3D();
 		DestroyWindow(hWnd);
 		UnregisterClass(windowClass, instance);
@@ -776,7 +776,7 @@ int Run(HINSTANCE instance, const wchar_t* title, const wchar_t* windowClass,
 		}
 		catch (const std::exception& e)
 		{
-			MessageBoxA(nullptr, e.what(), "VeoxDMA - UI Init Failed",
+			MessageBoxA(nullptr, e.what(), "HK diagnostics",
 				MB_OK | MB_ICONERROR | MB_TOPMOST);
 			ImGui::DestroyContext();
 			CleanupDeviceD3D();
@@ -787,7 +787,7 @@ int Run(HINSTANCE instance, const wchar_t* title, const wchar_t* windowClass,
 		catch (...)
 		{
 			MessageBoxA(nullptr, "Unknown exception while initialising the UI.",
-				"VeoxDMA - UI Init Failed", MB_OK | MB_ICONERROR | MB_TOPMOST);
+				"HK diagnostics", MB_OK | MB_ICONERROR | MB_TOPMOST);
 			ImGui::DestroyContext();
 			CleanupDeviceD3D();
 			DestroyWindow(hWnd);

@@ -1,4 +1,4 @@
-# VeoxDMA - ROB RUN
+# HK - ROB RUN
 
 External DMA overlay and instrumentation suite for `ROB RUN.exe` (Unity IL2CPP x64).
 
@@ -7,7 +7,7 @@ External DMA overlay and instrumentation suite for `ROB RUN.exe` (Unity IL2CPP x
 - Windows 10/11 x64
 - DMA hardware supported by MemProcFS (FTDI FT601 / FPGA)
 - Visual Studio 2022 / 2026 with the **Desktop development with C++** workload (C++20, MSVC `v145` or `v143` toolset)
-- Runtime libraries beside `VeoxDMA.exe`:
+- Runtime libraries beside `HK.exe`:
   - `vmm.dll`
   - `leechcore.dll`
   - `FTD3XX.dll`
@@ -24,27 +24,27 @@ FTDI library from the
 
 ## Build
 
-Open `VeoxDMA.sln` and build `Debug|x64` or `Release|x64`, or run `publish.ps1` to build and stage a drop-in folder:
+Open `HK.sln` and build `Debug|x64` or `Release|x64`, or run `publish.ps1` to build and stage a drop-in folder:
 
 ```powershell
-MSBuild VeoxDMA.sln /p:Configuration=Release /p:Platform=x64 /m
+MSBuild HK.sln /p:Configuration=Release /p:Platform=x64 /m
 ```
 
 If only MSVC `v143` is installed, override the toolset at build time:
 
 ```powershell
-MSBuild VeoxDMA.sln /p:Configuration=Release /p:Platform=x64 /p:PlatformToolset=v145 /m
+MSBuild HK.sln /p:Configuration=Release /p:Platform=x64 /p:PlatformToolset=v145 /m
 ```
 
-The output binary is `Build\<Configuration>\VeoxDMA\VeoxDMA.exe`.
+The output binary is `Build\<Configuration>\HK\HK.exe`.
 
 ## Run
 
-1. Put `VeoxDMA.exe` in a folder that also contains `vmm.dll`,
+1. Put `HK.exe` in a folder that also contains `vmm.dll`,
    `leechcore.dll`, `FTD3XX.dll`, `OrbitResources.dll`, `city_colliders.bvh`,
    and `maps/` (or use the folder produced by `publish.ps1 -NoZip`).
 2. Start `ROB RUN.exe`.
-3. Run `VeoxDMA.exe`.
+3. Run `HK.exe`.
 
 The overlay attaches to `ROB RUN.exe` automatically and retries while the game
 is not running. If a required DLL is missing, it shows an error dialog instead
@@ -61,6 +61,6 @@ of failing silently.
 ## Notes
 
 - All DMA reads run on dedicated worker threads (player/pose, world/inventory, and high-frequency camera). The render thread only draws the latest published snapshot so slow DMA passes never stall the overlay.
-- Offsets are pinned to a specific game build. See [docs/ROBRUN_MEMORY.md](docs/ROBRUN_MEMORY.md) and `VeoxDMA/SDK/RobRunSDK.h`.
+- Offsets are pinned to a specific game build. See [docs/ROBRUN_MEMORY.md](docs/ROBRUN_MEMORY.md) and `HK/SDK/RobRunSDK.h`.
 - Memory-write features are gated behind the **MemWriteMaster** toggle and remain disabled by default.
-- User profiles and web-radar settings are stored under `%LOCALAPPDATA%\VeoxDMA\RobRun` (legacy profiles in `C:\VeoxDMA\RobRun` are copied automatically on first launch).
+- User profiles and web-radar settings are stored under `%LOCALAPPDATA%\HK\rr`.

@@ -200,7 +200,7 @@ void Init()
     const std::wstring exeDir = ExeDir();
     const std::wstring candidates[] = {
         exeDir + L"icons\\",
-        exeDir + L"..\\..\\..\\tools\\loot\\icons\\",   // running from Build\<cfg>\VeoxDMA
+        exeDir + L"..\\..\\..\\tools\\loot\\icons\\",   // running from Build\<cfg>\HK
     };
     for (const auto& c : candidates) {
         if (HasIcons(c)) { g_root = c; break; }

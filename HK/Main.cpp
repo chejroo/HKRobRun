@@ -43,7 +43,7 @@ static HINSTANCE g_hInstance = nullptr;
 
 // ---------------------------------------------------------------------------
 // Crash trail. A release build has no symbols to hand back from the second PC,
-// so every stage is written to veox-diag.log beside the exe and an access
+// so every stage is written to hk-diag.log beside the exe and an access
 // violation is translated into a C++ exception the existing handlers print.
 // ---------------------------------------------------------------------------
 static std::mutex g_diagMutex;
@@ -89,7 +89,7 @@ void VeoxDiag(const char* fmt, ...)
 		g_diagPath.assign(exePath);
 		const auto pos = g_diagPath.find_last_of(L"\\/");
 		if (pos != std::wstring::npos) g_diagPath.resize(pos + 1);
-		g_diagPath += L"veox-diag.log";
+		g_diagPath += L"hk-diag.log";
 	}
 	if (!g_diagFile)
 		g_diagFile = _wfopen(g_diagPath.c_str(), L"a");
@@ -148,7 +148,7 @@ static LONG WINAPI UnhandledCrashFilter(EXCEPTION_POINTERS* info)
 		"UNHANDLED CRASH!\ncode=0x%08lX\naddr=%p\nmodule=%s +0x%llX\nstage=%s\ntid=%lu",
 		code, addr, modName, (unsigned long long)rva, g_stage.load(), GetCurrentThreadId());
 	Diag("%s", text);
-	MessageBoxA(nullptr, text, "VeoxDMA - Crash Info", MB_OK | MB_ICONERROR | MB_TOPMOST);
+	MessageBoxA(nullptr, text, "HK diagnostics", MB_OK | MB_ICONERROR | MB_TOPMOST);
 	return EXCEPTION_EXECUTE_HANDLER;
 }
 
@@ -158,7 +158,7 @@ static void TerminateHandler()
 	snprintf(text, sizeof(text), "STD::TERMINATE! stage=%s tid=%lu",
 		g_stage.load(), GetCurrentThreadId());
 	Diag("%s", text);
-	MessageBoxA(nullptr, text, "VeoxDMA - Terminate Info", MB_OK | MB_ICONERROR | MB_TOPMOST);
+	MessageBoxA(nullptr, text, "HK diagnostics", MB_OK | MB_ICONERROR | MB_TOPMOST);
 	ExitProcess(3);
 }
 
@@ -493,8 +493,8 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int)
 	freopen_s(&fDummy, "CONOUT$", "w", stderr);
 	freopen_s(&fDummy, "CONOUT$", "w", stdout);
 	SetConsoleCtrlHandler(ConsoleCtrlHandler, TRUE);
-	printf("VeoxDMA - Starting...\n");
-	Diag("=== VeoxDMA starting (pid %lu) ===", GetCurrentProcessId());
+	printf("HK - starting...\n");
+	Diag("=== HK starting (pid %lu) ===", GetCurrentProcessId());
 	DLOG("=== WinMain entry ===");
 	const Perf::Capture perfCapture;
 
@@ -502,10 +502,10 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int)
 	if (!TargetProcess.LoadRuntime())
 	{
 		MessageBoxA(nullptr,
-			"Required DMA libraries were not found next to VeoxDMA.exe.\n\n"
+			"Required DMA libraries were not found next to HK.exe.\n\n"
 			"Place vmm.dll, leechcore.dll and FTD3XX.dll in the same folder "
-			"as VeoxDMA.exe.",
-			"VeoxDMA - Missing Runtime",
+			"as HK.exe.",
+			"HK - runtime components missing",
 			MB_OK | MB_ICONERROR | MB_TOPMOST);
 		VeoxCloseDiagLog();
 		return 1;
@@ -688,7 +688,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int)
 		return status;
 	};
 
-	const int result = Overlay::Run(hInstance, L"VeoxDMA", L"VeoxDMA", callbacks);
+	const int result = Overlay::Run(hInstance, L"HK", L"HK", callbacks);
 	// Run only invokes the shutdown callback on its normal teardown path. Join
 	// here too so an early startup failure cannot leave a joinable thread for
 	// the static destructor to terminate on.

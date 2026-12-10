@@ -15,13 +15,17 @@
 
 namespace rr {
 
-inline constexpr const char* kBuild = "2026-12-04 (Steam build 27148287)";
-inline constexpr std::uint32_t kPeTimestamp = 0x6B12E2A6u;
-inline constexpr std::uint32_t kPeSizeOfImage = 0x09064000u;
+// Build identification for the 2026-12-10 game patch. The four shifted
+// TypeInfo RVAs above are applied; the PE fingerprints below are STALE until
+// re-measured on the gaming PC with tools/fingerprint/read_build_fingerprint.ps1
+// (do NOT invent values - see docs/issues on the fingerprint workflow).
+inline constexpr const char* kBuild = "2026-12-10 (post-patch, TypeInfo 0x823B900 set, fingerprint pending re-measure)";
+inline constexpr std::uint32_t kPeTimestamp = 0x6B12E2A6u;         // STALE (27148287) - pending re-measure
+inline constexpr std::uint32_t kPeSizeOfImage = 0x09064000u;       // STALE (27148287) - pending re-measure
 inline constexpr const char* kGameAssemblySha256 =
-    "31b8ae3934afb20fdbc4d384633b746a7b7661c3c95eb72eb41b69321128ffcac";
-inline constexpr std::uint32_t kUnityPlayerPeTimestamp = 0x6AF4D650u;
-inline constexpr std::uint32_t kUnityPlayerPeSizeOfImage = 0x02470000u;
+    "31b8ae3934afb20fdbc4d384633b746a7b7661c3c95eb72eb41b69321128ffcac"; // STALE (27148287) - pending re-measure
+inline constexpr std::uint32_t kUnityPlayerPeTimestamp = 0x6AF4D650u;   // STALE (27148287) - pending re-measure
+inline constexpr std::uint32_t kUnityPlayerPeSizeOfImage = 0x02470000u; // STALE (27148287) - pending re-measure
 inline constexpr const wchar_t* kProcess = L"ROB RUN.exe";
 inline constexpr const wchar_t* kModule = L"GameAssembly.dll";
 inline constexpr const wchar_t* kUnityModule = L"UnityPlayer.dll";
@@ -1672,13 +1676,13 @@ inline constexpr std::uintptr_t BattleEntitiesModel        = 0x8261850;
 inline constexpr std::uintptr_t BattleEntitiesUpdater      = 0x8261D30;
 inline constexpr std::uintptr_t BattleCharacterEntityModel = 0x825AB70;
 inline constexpr std::uintptr_t PlayerEntityModel          = 0x818B1E8;
-inline constexpr std::uintptr_t BattleCameraModel          = 0x8258130;
+inline constexpr std::uintptr_t BattleCameraModel          = 0x823B900; // was 0x8258130 (27148287)
 inline constexpr std::uintptr_t ClientCharacterSlotsModel  = 0x820E368;
 inline constexpr std::uintptr_t GlobalModel                = 0x81DCC50;
-inline constexpr std::uintptr_t WorldEntitiesModel         = 0x8247188;
-inline constexpr std::uintptr_t BattleCharacterModel       = 0x825BEF0;
+inline constexpr std::uintptr_t WorldEntitiesModel         = 0x822A7D8; // was 0x8247188 (27148287)
+inline constexpr std::uintptr_t BattleCharacterModel       = 0x823F6B0; // was 0x825BEF0 (27148287)
 inline constexpr std::uintptr_t GameModel                  = 0x81D55D0;
-inline constexpr std::uintptr_t GameModels                 = 0x81D5768;
+inline constexpr std::uintptr_t GameModels                 = 0x81B95E8; // was 0x81D5768 (27148287)
 inline constexpr std::uintptr_t Game                      = 0x81D4608;
 inline constexpr std::uintptr_t CinemachineCore            = 0x81F00C8;
 inline constexpr std::uintptr_t EnvironmentPresetsDescription = 0x819EAC8;
@@ -1690,5 +1694,13 @@ inline constexpr std::uintptr_t StorageDescriptions         = 0x8183AF0;
 inline constexpr std::uintptr_t ShelvingDescriptions         = 0x82589E8;
 inline constexpr std::uintptr_t BlindedEffect              = 0x827D038;
 }
+
+// ------------------------------------------------------------------
+// 2026-12-10 patch: engine-render entry points (recorded for reference,
+// NOT consumed by code - the overlay installs no render hooks; grep for
+// these RVAs in CameraFinder.*/RobRunCamera.* finds no consumer).
+//   Camera.Render (GameAssembly RVA)      = 0x6237880
+//   endContextRendering field offset      = +0x28
+// ------------------------------------------------------------------
 
 } // namespace rr

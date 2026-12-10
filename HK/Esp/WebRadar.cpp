@@ -68,7 +68,7 @@ std::filesystem::path AccessSettingsPath()
 	wchar_t localAppData[MAX_PATH]{};
 	if (FAILED(SHGetFolderPathW(nullptr, CSIDL_LOCAL_APPDATA, nullptr, SHGFP_TYPE_CURRENT, localAppData)))
 		return {};
-	return std::filesystem::path(localAppData) / L"VeoxDMA" / L"RobRun" / L"web-radar-access.json";
+	return std::filesystem::path(localAppData) / L"HK" / L"rr" / L"web-radar-access.json";
 }
 
 bool ValidPassword(std::string_view password)

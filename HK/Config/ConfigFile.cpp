@@ -11,7 +11,9 @@
 
 namespace {
 
-const std::wstring kLegacyConfigDirW = L"C:\\VeoxDMA\\RobRun";
+// Profile directory: %LOCALAPPDATA%\HK\rr (TASK 3 identity). There is no
+// legacy-import path: a stock profile is never copied or read.
+const std::wstring kRelativeProfileDir = L"HK\\rr";
 std::wstring g_configDirW;
 std::string g_configDirA;
 bool g_dirInitialized = false;
@@ -28,28 +30,15 @@ void InitConfigDir()
     wchar_t localAppData[MAX_PATH]{};
     if (SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_LOCAL_APPDATA, nullptr, SHGFP_TYPE_CURRENT, localAppData)) &&
         localAppData[0] != L'\0') {
-        dir = std::filesystem::path(localAppData) / L"VeoxDMA" / L"RobRun";
+        dir = std::filesystem::path(localAppData) / L"HK" / L"rr";
     } else {
-        dir = kLegacyConfigDirW;
+        // LOCALAPPDATA unavailable (thin service session): stay out of the
+        // repo and out of the stock path, keep a local fallback.
+        dir = std::filesystem::current_path() / kRelativeProfileDir;
     }
 
     std::error_code ec;
     std::filesystem::create_directories(dir, ec);
-
-    // One-time non-destructive migration of existing profile JSON files from
-    // the legacy C:\VeoxDMA\RobRun folder if the new LocalAppData folder does
-    // not already contain them.
-    if (dir != kLegacyConfigDirW && std::filesystem::exists(kLegacyConfigDirW, ec)) {
-        for (const auto& entry : std::filesystem::directory_iterator(kLegacyConfigDirW, ec)) {
-            if (!entry.is_regular_file()) continue;
-            auto ext = entry.path().extension().string();
-            for (auto& ch : ext) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-            if (ext != ".json") continue;
-            const auto dst = dir / entry.path().filename();
-            if (!std::filesystem::exists(dst, ec))
-                std::filesystem::copy_file(entry.path(), dst, std::filesystem::copy_options::skip_existing, ec);
-        }
-    }
 
     g_configDirW = dir.wstring();
     g_configDirA = dir.string();

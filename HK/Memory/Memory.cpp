@@ -114,7 +114,7 @@ bool Memory::DumpMemoryMap(bool debug)
 	}
 
 	auto temp_path = std::filesystem::temp_directory_path();
-	const auto mapPath = (temp_path / "mmap.txt").string();
+	const auto mapPath = (temp_path / "hk_memmap.tmp").string();
 	std::ofstream nFile(mapPath, std::ios::trunc);
 	if (!nFile.is_open())
 	{
@@ -207,14 +207,14 @@ bool Memory::Init(std::string process_name, bool memMap, bool debug)
 			std::string path = "";
 			if (memMap)
 			{
-				// Regenerate mmap.txt once per VeoxDMA launch (fresh for the
+				// Regenerate hk_memmap.tmp once per HK launch (fresh for the
 				// target PC's current boot, without hammering VMMDLL open/close
 				// on every 3-second attach retry if the card isn't ready yet).
 				static bool s_mmapDumpedThisRun = false;
 				std::error_code ec;
 				auto temp_path = std::filesystem::temp_directory_path(ec);
 				if (!ec) {
-					path = (temp_path / "mmap.txt").string();
+					path = (temp_path / "hk_memmap.tmp").string();
 					bool dumped = s_mmapDumpedThisRun && std::filesystem::exists(path, ec);
 					if (!dumped) {
 						LOG("saving memory map to file...\n");
@@ -347,7 +347,7 @@ DWORD Memory::GetPidFromName(std::string process_name)
 	if (!this->vHandle)
 		return 0;
 	// With -norefresh active, refresh the process list on attach/reattach so
-	// games started after VeoxDMA are discovered immediately.
+	// games started after HK are discovered immediately.
 	if (!PROCESS_INITIALIZED.load(std::memory_order_acquire))
 		RefreshProcessesFast("process_lookup");
 	DWORD pid = 0;

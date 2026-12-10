@@ -53,7 +53,7 @@ std::filesystem::path HistoryPath()
     wchar_t localAppData[MAX_PATH]{};
     if (FAILED(SHGetFolderPathW(nullptr, CSIDL_LOCAL_APPDATA, nullptr, SHGFP_TYPE_CURRENT, localAppData)))
         return {};
-    return std::filesystem::path(localAppData) / L"VeoxDMA" / L"RobRun" / L"kill-history.json";
+    return std::filesystem::path(localAppData) / L"HK" / L"rr" / L"kill-history.json";
 }
 
 bool LoadEntries(const Json& rows, std::vector<Entry>& entries)
@@ -408,7 +408,7 @@ void Start()
     historyPath = HistoryPath();
     // Serialize writers even if two overlays are opened on the same desktop.
     if (!historyPath.empty()) {
-        historyLock = CreateMutexW(nullptr, FALSE, L"Local\\VeoxDMA.RobRun.KillHistory");
+        historyLock = CreateMutexW(nullptr, FALSE, L"Local\\HK.rr.KillHistory");
         if (historyLock) {
             const auto result = WaitForSingleObject(historyLock, 0);
             if (result != WAIT_OBJECT_0 && result != WAIT_ABANDONED) {

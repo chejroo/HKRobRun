@@ -12,10 +12,10 @@ inline std::mutex& Mutex() { static std::mutex m; return m; }
 inline FILE* Open() {
     static FILE* f = nullptr;
     if (f) return f;
-    CreateDirectoryA("C:\\VeoxDma", nullptr);
-    CreateDirectoryA("C:\\VeoxDma\\robrun", nullptr);
-    CreateDirectoryA("C:\\VeoxDma\\robrun\\debug", nullptr);
-    f = fopen("C:\\VeoxDma\\robrun\\debug\\debug.log", "a");
+    CreateDirectoryA("C:\\HK", nullptr);
+    CreateDirectoryA("C:\\HK\\rr", nullptr);
+    CreateDirectoryA("C:\\HK\\rr\\debug", nullptr);
+    f = fopen("C:\\HK\\rr\\debug\\debug.log", "a");
     if (f) {
         fprintf(f, "\n=== SESSION START (pid %lu) ===\n", GetCurrentProcessId());
         fflush(f);

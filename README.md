@@ -1,8 +1,8 @@
-https://buymeacoffee.com/hypn
+HK - external DMA overlay for ROB RUN.
 
 
 
-# VeoxDMA - RobRun
+# HK - RobRun
 
 High-performance, multi-threaded external DMA instrumentation suite for `ROB RUN.exe` (Unity IL2CPP x64).
 
@@ -10,7 +10,7 @@ High-performance, multi-threaded external DMA instrumentation suite for `ROB RUN
 
 ## Architecture Overview
 
-VeoxDMA employs a decoupled, multi-worker threading pipeline designed to eliminate hardware transfer latency from rendering and aim calculation paths:
+HK employs a decoupled, multi-worker threading pipeline designed to eliminate hardware transfer latency from rendering and aim calculation paths:
 
 ```
 ┌────────────────────────────────────────────────────────┐
@@ -119,7 +119,7 @@ VeoxDMA employs a decoupled, multi-worker threading pipeline designed to elimina
 ## Directory Structure
 
 ```
-VeoxDMA/
+HK/
 ├── Aim/                 # Targeting engine, recoil compensation, KMBox drivers
 ├── Config/              # Configuration schemas (Aim, Player, Radar, World, Overlay, LootFilter, Skin)
 ├── Esp/                 # D3D11 visual renderers (PlayerEsp, WorldEsp, Radar, WebRadar, WeaponSprites)
@@ -162,14 +162,14 @@ Run from the Developer Command Prompt:
 
 ```powershell
 # Build Release x64 with MSVC v145 toolset
-MSBuild.exe VeoxDMA.sln /p:Configuration=Release /p:Platform=x64 /p:PlatformToolset=v145 /m
+MSBuild.exe HK.sln /p:Configuration=Release /p:Platform=x64 /p:PlatformToolset=v145 /m
 ```
 
 The compiled binary will be placed in:
-`Build/Release/VeoxDMA/VeoxDMA.exe`
+`Build/Release/HK/HK.exe`
 
 ### Runtime Dependencies
-Ensure the following files reside in the working directory next to `VeoxDMA.exe`:
+Ensure the following files reside in the working directory next to `HK.exe`:
 - `vmm.dll` & `leechcore.dll` (PCILeech DMA libraries)
 - `FTD3XX.dll` (FTDI SuperSpeed USB driver)
 - `OrbitResources.dll` (Loot filter icons, committed in `Lib/`; the build copies it next to the exe. To regenerate it see [Updating OrbitResources.dll](tools/loot/README.md#updating-orbitresourcesdll))
@@ -184,7 +184,7 @@ Close any running instance and launch the Release x64 build from its runtime dir
 $env:VEOX_PERF = '1'
 $env:VEOX_PERF_TRACE = '1'
 try {
-    Start-Process -FilePath .\VeoxDMA.exe -WorkingDirectory (Get-Location).Path
+    Start-Process -FilePath .\HK.exe -WorkingDirectory (Get-Location).Path
 } finally {
     Remove-Item Env:VEOX_PERF, Env:VEOX_PERF_TRACE
 }

@@ -8,6 +8,7 @@
 #include "RobRunMemory.h"
 #include "Il2Cpp.h"
 #include "Memory.h"
+#include "ConfigFile.h"
 #include "WriteGate.h"
 #include "DeviceSession.h"
 #include "EspDraw.h"
@@ -1921,8 +1922,8 @@ static void DumpAimFieldsOnce()
     done = true;
 
     std::error_code ec;
-    std::filesystem::create_directories(L"C:\\VeoxDMA\\RobRun", ec);
-    std::ofstream out("C:\\VeoxDMA\\RobRun\\aim_fields.txt", std::ios::trunc);
+    std::filesystem::create_directories(ConfigFile::Directory(), ec);
+    std::ofstream out(std::filesystem::path(ConfigFile::Directory()) / "aim_fields.txt", std::ios::trunc);
     if (!out) return;
 
     struct Entry {

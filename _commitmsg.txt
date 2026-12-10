@@ -1,0 +1,9 @@
+rename-identity: VeoxDMA becomes HK everywhere
+
+- Project/solution/sources/filters renamed (HK.sln, HK/HK.vcxproj); output Build\Release\HK\HK.exe; RootNamespace HK.
+- Window class/title L"HK"; message boxes: "HK - runtime components missing" / "HK diagnostics" / "HK - startup failed"; console banner + diag lines neutralized.
+- Profile dir %LOCALAPPDATA%\HK\rr (ConfigFile, HouseExport, WebRadar, KillHistory incl. named mutex); stock C:\VeoxDMA\RobRun migration path deleted entirely; DebugLog trail repointed; aim_fields dump now uses the profile directory.
+- Logs: hk-diag.log (Main.cpp, Diag.h); memory-map temp file hk_memmap.tmp (Memory.cpp).
+- Neutral resources: HK/HK.rc VERSIONINFO (ProductName=HK, empty CompanyName, OriginalFilename=HK.exe) plus generated 16x16 placeholder app_icon.ico (tools/make_placeholder_icon.ps1).
+- publish.ps1 targets HK.sln/Build\Release\HK/HK.zip; README and Instructions updated; buymeacoffee link stripped.
+- Validated: full Release build; strings scan of HK.exe shows 0 occurrences of VeoxDMA / hypnblur / buymeacoffee (ASCII and UTF-16).

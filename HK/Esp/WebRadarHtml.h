@@ -11,7 +11,7 @@ inline const std::string& GetWebRadarHtml()
 <link rel="icon" href="data:,">
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-<title>VeoxDMA — Web Radar</title>
+<title>HK — Web Radar</title>
 <style>
   :root {
     --bg: #101016;
@@ -806,7 +806,7 @@ inline const std::string& GetWebRadarHtml()
       <div class="brand">
         <div class="brand-mark">V</div>
         <div class="brand-title">
-          <span class="brand-name">VeoxDMA</span>
+          <span class="brand-name">HK</span>
           <span class="brand-sub">Web Radar</span>
         </div>
       </div>

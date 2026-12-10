@@ -1,6 +1,6 @@
 #pragma once
 // Crash/behaviour trail shared by every module. Lines are appended to
-// veox-diag.log beside the exe and echoed to the console.
+// hk-diag.log beside the exe and echoed to the console.
 //
 // Implemented in Main.cpp so there is one writer and one mutex.
 
@@ -13,7 +13,7 @@ void VeoxSetStage(const char* stage);
 // Must be invoked once at the entry of every worker thread.
 void VeoxInstallSeTranslator();
 
-// Flushes and closes the persistent veox-diag.log file handle on shutdown.
+// Flushes and closes the persistent hk-diag.log file handle on shutdown.
 void VeoxCloseDiagLog();
 
 // Set true to bring back the one-shot memory probes used to find the cargo and

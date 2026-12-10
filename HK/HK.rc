@@ -1,0 +1,26 @@
+#include <windows.h>
+
+// Neutral product identity (TASK 3). No marketing strings, empty company.
+1 ICON "UI\\app_icon.ico"
+
+1 VERSIONINFO
+ FILEVERSION     0,1,0,0
+ PRODUCTVERSION  0,1,0,0
+ BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName",     ""
+            VALUE "FileDescription", "HK external overlay"
+            VALUE "InternalName",    "HK"
+            VALUE "OriginalFilename", "HK.exe"
+            VALUE "ProductName",     "HK"
+            VALUE "LegalCopyright",  ""
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 1200
+    END
+ END

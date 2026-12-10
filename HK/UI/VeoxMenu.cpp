@@ -1636,7 +1636,7 @@ static void RunDumpItemPrices()
 		return;
 	}
 
-	out << "# VeoxDMA price dump\n";
+	out << "# HK price dump\n";
 	out << "# id\tname\tcategory\trarity\tcatalog_price\tbuy_price\tsell_base\n";
 
 	int registryRows = 0;

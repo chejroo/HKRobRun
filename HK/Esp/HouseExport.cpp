@@ -202,7 +202,7 @@ std::filesystem::path ExportDirectory()
     wchar_t localAppData[MAX_PATH]{};
     if (FAILED(SHGetFolderPathW(nullptr, CSIDL_LOCAL_APPDATA, nullptr, SHGFP_TYPE_CURRENT, localAppData)))
         return {};
-    return std::filesystem::path(localAppData) / L"VeoxDMA" / L"RobRun" / L"HouseExports";
+    return std::filesystem::path(localAppData) / L"HK" / L"rr" / L"HouseExports";
 }
 
 std::string SaveReport(const Request& request, const LootFilterConfig& catalog)
