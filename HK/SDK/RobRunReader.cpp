@@ -7124,6 +7124,15 @@ static void StartCameraWorker()
             } catch (...) {
                 DLOG("CameraWorker: unknown exception");
             }
+            // TASK-DMA-PACING: every fresh camera sample costs at least one
+            // device transaction at up to ~1 kHz, the highest sustained DMA
+            // rate outside the scatter passes. Register it in the shared
+            // burst budget so camera polling interleaves with game PCIe
+            // traffic instead of stacking onto scatter-read bursts. The
+            // render-thread RefreshCamera() call site is deliberately not
+            // registered: parking a frame-rate render thread is never wanted.
+            if (res.freshSample)
+                Memory::NoteDmaTransfer();
             const std::uint64_t tEnd = SteadyMicros();
             const std::uint64_t rttUs = (tEnd >= tStart) ? (tEnd - tStart) : 0;
             Perf::TraceInterval(Perf::TraceOp::CameraRead, trace, tEnd, 5'000,

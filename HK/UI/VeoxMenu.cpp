@@ -308,6 +308,7 @@ constexpr SearchEntry kSearchIndex[] = {
 	{ "Enable Aim", 0, 0 }, { "Aim Type", 0, 0 }, { "Target Bone", 0, 0 },
 	{ "Nearest Bone", 0, 0 }, { "Bone List", 0, 0 }, { "Bone Switch Delay", 0, 0 },
 	{ "Target Priority", 0, 0 }, { "Dynamic Bone Fallback", 0, 0 }, { "Aim Key", 0, 0 },
+	{ "Body to Head Escalation", 0, 0 }, { "Escalation Hits", 0, 0 }, { "Escalation Window", 0, 0 },
 	{ "Secondary Aim Key", 0, 0 },
 	{ "Head Override Key", 0, 0 },
 	{ "Write Camera Angles", 0, 0 }, { "Cursor Fallback", 0, 0 }, { "Response", 0, 0 },
@@ -1883,6 +1884,18 @@ void DrawAimGeneral()
 			else if (ConfigInstance.Aim.TargetBone != 4 && ConfigInstance.Aim.TargetBone != 5)
 				ToggleRow("Dynamic Bone Fallback", &ConfigInstance.Aim.DynamicBoneFallback);
 		}
+		if (!ConfigInstance.Aim.NearestBone && ConfigInstance.Aim.TargetBone != 4 &&
+			ConfigInstance.Aim.TargetBone != 6)
+		{
+			ToggleRow("Body to Head Escalation", &ConfigInstance.Aim.BoneEscalation);
+			if (ConfigInstance.Aim.BoneEscalation)
+			{
+				SliderIntRow("Escalation Hits", &ConfigInstance.Aim.BoneEscalationHits, 1, 5);
+				SliderIntRow("Escalation Window", &ConfigInstance.Aim.BoneEscalationWindowMs,
+					200, 3000, " ms");
+				Note("After that many body hits inside the window the engagement finishes on the head, or on the exposed part while the head is covered.");
+			}
+		}
 		ComboRow("Target Priority", &ConfigInstance.Aim.TargetPriority, priorities, IM_ARRAYSIZE(priorities));
 		HotkeyRow("Aim Key", ConfigInstance.Aim.AimBinding, Hotkey::AimInputs | Hotkey::AllowAlways);
 		HotkeyRow("Secondary Aim Key", ConfigInstance.Aim.SecondaryAimBinding,
@@ -1950,11 +1963,9 @@ void DrawAimGeneral()
 				ConfigInstance.Aim.ReactionDelayMs = 0;
 		}
 		if (ConfigInstance.Aim.ReactionDelayMs > 0)
-			Note("Sampled %.0f-%.0f ms on target switch.",
-				ConfigInstance.Aim.ReactionDelayMs -
-					std::clamp(ConfigInstance.Aim.ReactionSigmaMs, 1, 60),
-				ConfigInstance.Aim.ReactionDelayMs +
-					std::clamp(ConfigInstance.Aim.ReactionSigmaMs, 1, 60));
+			Note("Sampled %.0f-%.0f ms on target switch (floor 60 ms).",
+				(std::max)(60, ConfigInstance.Aim.ReactionDelayMs - 70),
+				ConfigInstance.Aim.ReactionDelayMs + 70);
 		SliderIntRow("Reaction Mean", &ConfigInstance.Aim.ReactionDelayMs, 0, 500, " ms");
 		if (ConfigInstance.Aim.ReactionDelayMs > 0)
 			SliderIntRow("Reaction Sigma", &ConfigInstance.Aim.ReactionSigmaMs, 5, 60, " ms");
@@ -1964,6 +1975,13 @@ void DrawAimGeneral()
 		if (ConfigInstance.Aim.HandJitter)
 			SliderFloatRow("Jitter Amplitude", &ConfigInstance.Aim.HandJitterAmplitudePx,
 				0.1f, 4.f, " px");
+		// EAC hardening: write-signature controls (docs/EAC_HARDENING.md).
+		SliderFloatRow("Write Cadence Jitter", &ConfigInstance.Aim.WriteIntervalJitterPct,
+			0.f, 50.f, " %");
+		SliderFloatRow("Min Write Delta", &ConfigInstance.Aim.MinWriteDeltaDeg,
+			0.f, 0.5f, " deg");
+		SliderFloatRow("Spread Write Gap", &ConfigInstance.Aim.SpreadWriteIntervalMs,
+			0.f, 200.f, " ms");
 		SliderIntRow("Max Distance##aim", &ConfigInstance.Aim.MaxDistance, 10, 1000, " m");
 
 		SectionLabel("Prediction & Lock");
@@ -4126,6 +4144,43 @@ void DrawSettingsOverlay()
 		ToggleRow("High Contrast Menu", &ConfigInstance.Overlay.HighContrastMenu);
 		ColorRow("Accent Colour", ConfigInstance.Overlay.AccentColour);
 
+		SectionLabel("Window Identity");
+		{
+			char suffix[24];
+			std::snprintf(suffix, sizeof(suffix), "%s",
+				ConfigInstance.Overlay.WindowTitleSuffix.c_str());
+			if (ImGui::InputTextWithHint("##winsuffix", "suffix, empty = HK", suffix,
+				sizeof(suffix)))
+			{
+				std::string clean;
+				for (char ch : suffix)
+				{
+					if (((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'z') ||
+						(ch >= 'A' && ch <= 'Z')) && clean.size() < 16)
+						clean += ch;
+				}
+				ConfigInstance.Overlay.WindowTitleSuffix = clean;
+			}
+			if (InlineButton("Randomize", 96.f, true))
+			{
+				unsigned seed = static_cast<unsigned>(GetTickCount64()) ^ 0x9E3779B9u;
+				static const char kHex[] = "0123456789abcdef";
+				char rnd[5] = {};
+				for (int i = 0; i < 4; ++i)
+				{
+					seed ^= seed << 13;
+					seed ^= seed >> 17;
+					seed ^= seed << 5;
+					rnd[i] = kHex[seed & 0xF];
+				}
+				ConfigInstance.Overlay.WindowTitleSuffix = rnd;
+			}
+			ImGui::SameLine(0.f, 8.f);
+			if (InlineButton("Clear", 64.f))
+				ConfigInstance.Overlay.WindowTitleSuffix.clear();
+			Note("Appended to the window title and class; applied on next start.");
+		}
+
 		SectionLabel("HUD & Performance");
 		ToggleRow("Show FPS", &ConfigInstance.Overlay.FPSEnabled);
 		ToggleRow("Status Panel", &ConfigInstance.Overlay.StatusPanel);
@@ -4285,6 +4340,18 @@ void DrawSettingsConfigs(bool attached, const std::string& statusText)
 				g_dirty = false;
 				g_aimVarsSyncNeeded = true;
 				SyncFontFromConfig();
+				// A profile carries its own SelectedMap + World bounds pair. The
+				// loaded map image must follow the new bounds, otherwise every
+				// radar projection keeps using the previous profile's rectangle.
+				if (ConfigInstance.Radar.AutoMapSelect) {
+					Radar::RequestAutoMap();
+				} else {
+					const auto& files = Radar::GetMapFiles();
+					const auto mapIt = std::find(files.begin(), files.end(),
+						ConfigInstance.Radar.SelectedMap);
+					if (mapIt != files.end())
+						Radar::RequestSetMap(static_cast<int>(mapIt - files.begin()));
+				}
 			}
 			Overlay::Notify(ok ? "Config loaded" : "Config load failed",
 				ok ? IM_COL32(70, 194, 120, 255) : IM_COL32(229, 83, 83, 255), 2.f);

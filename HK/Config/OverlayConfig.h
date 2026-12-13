@@ -62,6 +62,11 @@ public:
 	bool HighContrastMenu = false;   // solid menu fills for bright scenes
 	bool ClickThroughWhenClosed = true;
 	bool AlwaysOnTop = true;
+	// EAC-07: optional suffix appended to the overlay window title and class
+	// ("HK" -> "HK 6f2a", class "HK6f2a"), so FindWindow/EnumWindows by the
+	// plain "HK" stops working in single-PC setups. Empty = unchanged
+	// behaviour. Alphanumeric only, clipped to 16 chars, read once at startup.
+	std::string WindowTitleSuffix;
 	bool BackdropVisible = false;
 	bool BackdropFullscreen = true;
 	bool BackdropCustomRes = false;
@@ -91,6 +96,16 @@ public:
 	                                 // NON-PERSISTENT: every session boots with it OFF; only a manual
 	                                 // menu action raises it (see ConfigSerialization.cpp).
 	bool WriteAuditLogCsv = true;    // append every gated write to audit.csv in the profile dir
+	// TASK-DMA-PACING: spread DMA load against the game PC's PCIe traffic.
+	// After every DmaReadPacingN completed DMA transfers the transferring
+	// thread pauses DmaReadPacingUs microseconds before the next burst.
+	// Either value <= 0 disables pacing. Conservative defaults: 8 / 100 us.
+	int DmaReadPacingN = 8;          // max consecutive DMA transfers before an inter-burst pause
+	int DmaReadPacingUs = 100;       // inter-burst pause length in microseconds
+	// EAC-08: the inter-burst pause above is multiplied by a random factor of
+	// 1 +/- this percentage (0 = fixed pause). Breaks the perfectly periodic
+	// PCIe burst pattern without changing the transfer count per frame.
+	int DmaReadPacingJitterPct = 20;
 	bool CustomCameraDistance = false; // extended third-person camera
 	bool DebugConsole = false;       // TASK 6: debug console window at startup (default off)
 	float CameraDistance = 3.5f;     // follow distance in meters (1.0 - 15.0)

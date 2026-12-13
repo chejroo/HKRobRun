@@ -361,6 +361,17 @@ public:
 	bool ExecuteScatterReadCached(VMMDLL_SCATTER_HANDLE handle);
 
 	/**
+	* \brief TASK-DMA-PACING: accounts one completed device-level DMA transfer
+	* (a scatter execute, or one fresh direct read from a high-rate poller).
+	* All DMA worker threads share one process-wide burst budget: once the
+	* counter reaches [Overlay] DmaReadPacingN, the calling thread parks for
+	* DmaReadPacingUs microseconds. This spreads DMA load so game-PCIe bursts
+	* (shader/asset streaming) never coincide with an unbroken DMA storm
+	* (driver-level 0xD1 race mitigation on X570/Gen1 links).
+	*/
+	static void NoteDmaTransfer();
+
+	/**
 		* \brief RAII scatter handle. Closes the handle on scope exit so an early
 		* return or an exception between create and execute cannot leak it.
 		*/

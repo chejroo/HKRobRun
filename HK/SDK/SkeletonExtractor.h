@@ -111,6 +111,19 @@ inline bool IsValidBoneSegment(const Vec& a, const Vec& b, const Vec& root, floa
     return len >= 0.02f && len <= 1.25f;
 }
 
+// Rig-derived crouch. The SDK has no crouch field (EntityData::isCrouching is
+// declared but never written), so the pose decides: head and pelvis present,
+// sane against the root, and closer together than a standing pose would allow
+// (standing head-pelvis is ~0.75 m, crouched ~0.45 m).
+inline bool LooksCrouched(bool hasHead, bool hasPelvis, const Vec& head,
+    const Vec& pelvis, const Vec& root, float maxDist = 3.0f)
+{
+    if (!hasHead || !hasPelvis) return false;
+    if (!IsValidBone(head, root, maxDist) || !IsValidBone(pelvis, root, maxDist))
+        return false;
+    return (head.y - pelvis.y) < 0.60f;
+}
+
 // Full local pose of one bone. Animator-activity detection needs the rotation:
 // Unity skeletal animation changes local rotations while local positions often
 // stay constant, so a position-only comparison misses most movement.

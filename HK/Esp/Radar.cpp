@@ -409,8 +409,10 @@ void Init()
 		if (LoadMapByName(*initial)) {
 			g_currentMapIndex = static_cast<int>(initial - g_mapFiles.begin());
 			ConfigInstance.Radar.SelectedMap = *initial;
-			if (ConfigInstance.Radar.AutoMapSelect)
-				CalibrateBoundsForMap(*initial);
+			// The stored bounds may come from a profile saved on another map, so
+			// always re-assert the preset calibration for the image we just loaded
+			// (Auto Map Select only decides whether the map may auto-switch later).
+			CalibrateBoundsForMap(*initial);
 		}
 	} else {
 		printf("[Radar] No map files found in maps/ folder\n");
@@ -1137,8 +1139,14 @@ void CalibrateBoundsForMap(const std::string& mapName)
 static bool LoadSelectedMap(int index)
 {
 	if (index < 0 || index >= (int)g_mapFiles.size()) return false;
-	if (index == g_currentMapIndex) return true;
 	const auto& file = g_mapFiles[index];
+	if (index == g_currentMapIndex) {
+		// Bounds are saved per profile, so they can still belong to the map the
+		// profile was written on. Re-assert the preset calibration whenever the
+		// same image is picked again instead of silently keeping stale bounds.
+		CalibrateBoundsForMap(file);
+		return true;
+	}
 	if (!LoadMapByName(file)) return false;
 
 	g_currentMapIndex = index;

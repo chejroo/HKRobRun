@@ -59,6 +59,14 @@ public:
 	int BoneSwitchDelay = 100; // ms the next bone must stay closest
 	int TargetPriority = 0; // 0 = Crosshair FOV, 1 = 3D Distance, 2 = Lowest Health
 	bool DynamicBoneFallback = false; // drop to chest if head is occluded or low health
+	// TASK 12: body -> head escalation. Once BoneEscalationHits health drops on
+	// the tracked target land inside BoneEscalationWindowMs, the rest of that
+	// engagement aims at the head; occlusion/low health still drop to chest via
+	// DynamicBoneFallback. Only the fixed-bone modes (Head/Neck/Chest/Pelvis/
+	// Head & Body) - Closest, Auto and Nearest Bone already pick per frame.
+	bool BoneEscalation = false;
+	int BoneEscalationHits = 2;         // body hits needed before the switch (1-5)
+	int BoneEscalationWindowMs = 1500;  // max gap between hits before the burst resets
 	int Smoothness = 18;    // 1 (instant) .. 100 (very slow); TASK 4: conservative default (medium)
 	// Multi-curve smoothing algorithm: 0 = EMA, 1 = Linear, 2 = Bezier, 3 = ABCurves
 	int SmoothAlgorithm = 0;
@@ -146,7 +154,8 @@ public:
 	// Randomized reaction delay on every target RE-selection (not re-applied
 	// while smoothly tracking an already-selected target). Sampled from an
 	// approximately gaussian distribution around ReactionDelayMs with
-	// ReactionSigmaMs sigma, clamped to the 150..250 ms band.
+	// ReactionSigmaMs sigma. Band: +-70 ms around the setting with a 60 ms
+	// floor (the old fixed 150..250 band made 110 ms still feel like 150+).
 	int ReactionDelayMs = 200;         // 0 = disabled
 	int ReactionSigmaMs = 25;          // gaussian sigma in ms
 	// Hard cap on the emitted angular aim speed (deg/s). The per-tick pixel
@@ -156,6 +165,14 @@ public:
 	// segments (>1 s). Subpixel-to-small-pixel amplitude, visually smooth.
 	bool HandJitter = true;
 	float HandJitterAmplitudePx = 1.2f;
+
+	// --- EAC hardening: write signature (docs/EAC_HARDENING.md) ---------
+	// The write cadence, the redundancy gate and the spread/recoil rate caps
+	// exist so the memory traffic does not look like a metronome. All three
+	// defaults are the documented ones; 0 disables an individual gate.
+	float WriteIntervalJitterPct = 12.f; // EAC-02: +/-% randomisation of the 8 ms interval
+	float MinWriteDeltaDeg = 0.02f;      // EAC-01: skip a write when the pending correction is tinier (deg)
+	float SpreadWriteIntervalMs = 16.f;  // EAC-03: min gap between NoSpread zeroing bursts (0 = every tick)
 
 	// --- Recoil / spread suppression ----------------------------------
 	bool NoRecoil = false;

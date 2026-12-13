@@ -53,6 +53,11 @@ static_assert(kWeaponClassCount == AimConfig::kWeaponProfileCount, "weapon profi
 // 16 ms gate fire every second step (~32 Hz) and fed dt-based smoothing with
 // wrong time deltas.
 constexpr std::uint64_t kWriteIntervalUs = 8000;
+// EAC-02: the interval above is a target median, not a metronome. The actual
+// gate is randomised by +/-WriteIntervalJitterPct percent per attempt.
+// EAC-01: a commit is forced at least this often even when the pending
+// correction is below MinWriteDeltaDeg, so the residual error still drains.
+constexpr std::uint64_t kForcedCommitUs = 40'000;
 constexpr std::chrono::milliseconds kTickInterval{ 4 };
 constexpr std::uint64_t kVehicleExitLockMs = 300;
 
@@ -104,6 +109,8 @@ static float HandJitterOffset(int axis, double seconds)
 }
 
 
+void ResetBoneEscalation(int targetId);
+
 void DropTargetLock()
 {
     g_lastTarget = -1;
@@ -117,6 +124,7 @@ void ClearTargetLock()
     g_lastTargetSwitchMs = 0;
     g_lostTarget = -1;
     g_targetLostMs = 0;
+    ResetBoneEscalation(-1);
 }
 
 void MarkTargetLost(std::uint64_t nowMs)
@@ -125,6 +133,51 @@ void MarkTargetLost(std::uint64_t nowMs)
     g_lostTarget = g_lastTarget;
     g_targetLostMs = nowMs;
     DropTargetLock();
+}
+
+// TASK 12: body -> head escalation. A "hit" is a health drop on the tracked
+// entity between snapshots; the reader refreshes detail health at most every
+// 500 ms per entity, so this is a burst detector, not a per-pellet log. The
+// counter resets when the burst expires, when the target changes and when the
+// lock drops. Owned by the aim worker (no atomics needed).
+int g_escalateTargetId = -1;
+int g_escalateHits = 0;
+float g_escalateLastHealth = -1.f;
+std::uint64_t g_escalateLastHitMs = 0;
+bool g_escalateActive = false;
+
+void ResetBoneEscalation(int targetId)
+{
+    g_escalateTargetId = targetId;
+    g_escalateHits = 0;
+    g_escalateLastHealth = -1.f;
+    g_escalateLastHitMs = 0;
+    g_escalateActive = false;
+}
+
+void NoteEscalationHealth(const RobRunReader::EntityData& ent, const AimConfig& cfg,
+    std::uint64_t nowMs)
+{
+    if (g_escalateTargetId != ent.entityId)
+        ResetBoneEscalation(ent.entityId);
+    if (g_escalateActive) return;
+
+    const std::uint64_t windowMs = static_cast<std::uint64_t>(
+        std::clamp(cfg.BoneEscalationWindowMs, 200, 3000));
+    if (g_escalateLastHitMs != 0 && nowMs - g_escalateLastHitMs > windowMs)
+        g_escalateHits = 0;                       // burst expired
+    if (!ent.healthKnown) {
+        g_escalateLastHealth = -1.f;              // do not bridge unknown samples
+        return;
+    }
+    // 0.05 absorbs float jitter on unchanged health; healing just re-baselines.
+    if (g_escalateLastHealth >= 0.f && ent.health < g_escalateLastHealth - 0.05f) {
+        ++g_escalateHits;
+        g_escalateLastHitMs = nowMs;
+    }
+    g_escalateLastHealth = ent.health;
+    if (g_escalateHits >= std::clamp(cfg.BoneEscalationHits, 1, 5))
+        g_escalateActive = true;                  // locked for this engagement
 }
 
 bool WaitingForVehicleExit(bool enabled, bool sawTrackedTarget, bool trackedEligible, std::uint64_t nowMs)
@@ -183,6 +236,8 @@ Base::ABCurves::RendererStream g_cursorAbRenderer;
 std::uint64_t g_cursorMotionTarget = kNoMotionTarget;
 bool g_cursorUsesAb = false;
 std::uint64_t g_lastWriteTick = 0;
+std::uint64_t g_lastCommitUs = 0;
+std::uint32_t g_writeJitterState = 0x9E3779B9u;
 std::uint64_t g_targetLockUs = 0;
 Vector3 g_writtenForward{};
 bool g_haveWrittenForward = false;
@@ -191,6 +246,77 @@ float g_lastWrittenRotPitch = 0.f;
 bool g_haveLastInputAngles = false;
 bool g_writeHealthy = false;
 const char* g_lastVerdict = "-";
+
+// EAC-03/EAC-04: last emitted recoil offset and spread burst time, so a tick
+// that changes nothing does not send a transaction.
+struct RecoilOffset2 { float x = 0.f, y = 0.f; };
+RecoilOffset2 g_lastRecoilWrite{};
+std::uintptr_t g_recoilWriteModel = 0;
+std::uint64_t g_lastSpreadWriteUs = 0;
+
+// EAC-06: schedule of rare human "mouse lift" pauses on long tracks.
+std::uint64_t g_breathNextMs = 0;
+std::uint64_t g_breathUntilMs = 0;
+
+// EAC-09: write-signature telemetry. Relaxed atomics, read only by the debug
+// HUD; they turn the EAC-01/03/04/06 gates into something provable.
+std::atomic<std::uint32_t> g_skipRedundant{ 0 };
+std::atomic<std::uint32_t> g_skipSpread{ 0 };
+std::atomic<std::uint32_t> g_skipRecoil{ 0 };
+std::atomic<std::uint32_t> g_commitCount{ 0 };
+std::uint64_t g_rateWindowStartMs = 0;
+std::uint32_t g_rateWindowCommits = 0;
+std::uint32_t g_writesPerSec = 0;
+
+// EAC-02: xorshift32 shared by the write gate. Seeded per aim-worker start so
+// two sessions never share a cadence pattern; deliberately not rand().
+inline std::uint32_t NextWriteRandom()
+{
+    g_writeJitterState ^= g_writeJitterState << 13;
+    g_writeJitterState ^= g_writeJitterState >> 17;
+    g_writeJitterState ^= g_writeJitterState << 5;
+    return g_writeJitterState;
+}
+
+// Actual write gate for this attempt: 8000 us +/- jitterPct percent.
+std::uint64_t NextWriteIntervalUs(float jitterPct)
+{
+    const float pct = std::clamp(jitterPct, 0.f, 50.f);
+    if (pct <= 0.f)
+        return kWriteIntervalUs;
+    const float unit = static_cast<float>(NextWriteRandom() & 0xFFFFu) / 65535.f;
+    const float factor = 1.f + (unit * 2.f - 1.f) * (pct * 0.01f);
+    return static_cast<std::uint64_t>(static_cast<double>(kWriteIntervalUs) * factor);
+}
+
+// EAC-06: a human lifts the mouse now and then. After > 3 s of one continuous
+// track, close the write gate for 30-80 ms every 20-40 s. The smoothing state
+// keeps advancing, so the residual error drains on the first tick after the
+// pause; the caller keeps the interval gate closed for the whole pause so the
+// gap is one clean hole, not a skipped write followed by a burst.
+bool BreathPauseActive(std::uint64_t nowMs)
+{
+    if (g_breathUntilMs != 0) {
+        if (nowMs < g_breathUntilMs) return true;
+        g_breathUntilMs = 0;
+    }
+    if (g_trackingSinceMs == 0 || nowMs < g_trackingSinceMs + 3000)
+        return false;
+    if (g_breathNextMs == 0) {
+        // First pause 20-40 s into the track, not the moment the guard opens.
+        const float v = static_cast<float>(NextWriteRandom() & 0xFFFFu) / 65535.f;
+        g_breathNextMs = nowMs + 20000u + static_cast<std::uint64_t>(v * 20000.f);
+        return false;
+    }
+    if (nowMs < g_breathNextMs)
+        return false;
+    const float u = static_cast<float>(NextWriteRandom() & 0xFFFFu) / 65535.f;
+    g_breathUntilMs = nowMs + 30u + static_cast<std::uint64_t>(u * 50.f);
+    const float v = static_cast<float>(NextWriteRandom() & 0xFFFFu) / 65535.f;
+    g_breathNextMs = nowMs + 20000u + static_cast<std::uint64_t>(v * 20000.f);
+    return true;
+}
+
 
 struct HumanizeState {
     struct BoneRoll {
@@ -697,6 +823,17 @@ const char* AimTargetSkipReason(const RobRunReader::EntityData& ent, const AimCo
     return nullptr;
 }
 
+// The SDK has no crouch field (`EntityData::isCrouching` is declared but never
+// written), so the sampled rig decides (Skeleton::LooksCrouched).
+bool IsCrouched(const RobRunReader::EntityData& ent)
+{
+    const auto& points = ent.bonePoints;
+    if (!points.valid) return false;
+    const Vector3 root(ent.position.x, ent.position.y + 1.f, ent.position.z);
+    return Skeleton::LooksCrouched(points.hasHead, points.hasPelvis,
+        points.head, points.pelvis, root, ent.inVehicle ? 12.f : 3.f);
+}
+
 Vector3 BonePoint(const RobRunReader::EntityData& ent, int bone)
 {
     static const float standingHeights[] = { 1.69f, 1.53f, 1.29f, 0.94f };
@@ -757,8 +894,70 @@ Vector3 BonePoint(const RobRunReader::EntityData& ent, int bone)
     // 4. Last-resort fallback when no skeleton exists at all.
     const float* heights = ent.inVehicle
         ? vehicleHeights
-        : (ent.isCrouching ? crouchHeights : standingHeights);
+        : (IsCrouched(ent) ? crouchHeights : standingHeights);
     return Vector3(ent.position.x, ent.position.y + heights[index], ent.position.z);
+}
+
+// TASK 12b: never escalate into cover. The reader's per-pose head ray is
+// authoritative when it ran this snapshot; otherwise ask the BVH directly for
+// the head anchor. Without a BVH the query degrades to "not occluded" (exactly
+// how VisibleBonesOnly behaves), so the option keeps working without maps.
+bool HeadAimable(const RobRunReader::EntityData& ent, bool bvhLoaded)
+{
+    if (ent.visibilityChecked)
+        return ent.headVisible;
+    if (!bvhLoaded)
+        return true;
+    const Vector3 head = BonePoint(ent, 0);
+    if (!Finite(head))
+        return false;
+    return !RobRunReader::IsCameraOccluded(head, 0.20f, true, ent.inVehicle, ent.vehicleId);
+}
+
+// TASK 12b: "legs only, the rest is behind a car" case. When escalation is
+// armed but the head is covered, keep shooting the exposed lower anchor
+// nearest to the crosshair instead of pushing the configured bone into the
+// bodywork. Returns false when nothing low is visible - the caller then falls
+// back to the normal bone path (which may aim through cover, as before).
+bool PickVisibleEscalationPoint(const RobRunReader::EntityData& ent,
+    const Matrix4x4& viewProjection, int width, int height,
+    float centerX, float centerY, float radius, bool allowOutsideFov,
+    Vector3& out)
+{
+    const auto& points = ent.bonePoints;
+    if (!points.valid) return false;
+
+    const Vector3 root(ent.position.x, ent.position.y + 1.f, ent.position.z);
+    const float maxBoneDist = ent.inVehicle ? 12.f : 3.f;
+    const std::pair<const Vector3*, bool> candidates[] = {
+        { &points.neck, points.hasNeck }, { &points.chest, points.hasChest },
+        { &points.pelvis, points.hasPelvis },
+        { &points.leftHip, true }, { &points.rightHip, true },
+        { &points.leftKnee, true }, { &points.rightKnee, true },
+        { &points.leftFoot, true }, { &points.rightFoot, true }
+    };
+
+    float bestDist = 0.f;
+    bool found = false;
+    for (const auto& candidate : candidates) {
+        const Vector3& point = *candidate.first;
+        if (!candidate.second || !Finite(point) ||
+            !Skeleton::IsValidBone(point, root, maxBoneDist))
+            continue;
+        Vector2 screen{};
+        if (!RobRunReader::ProjectWorld(viewProjection, point, width, height, screen))
+            continue;
+        if (RobRunReader::IsCameraOccluded(point, 0.20f, true, ent.inVehicle, ent.vehicleId))
+            continue;
+        const float dist = std::hypot(screen.x - centerX, screen.y - centerY);
+        if (!allowOutsideFov && dist > radius) continue;
+        if (!found || dist < bestDist) {
+            found = true;
+            bestDist = dist;
+            out = point;
+        }
+    }
+    return found;
 }
 
 void SendRelative(int dx, int dy)
@@ -1076,6 +1275,38 @@ ValidatedCameraState ReadAndValidateCameraState(std::uintptr_t battleModel,
     return st;
 }
 
+// EAC-01 + EAC-05: decide whether the pending correction is worth a write.
+// Returns true when the write must be skipped: the requested direction is
+// valid, the angular distance to the live camera is below minDeltaDeg and the
+// forced-commit budget has not expired. Invalid data is never skipped.
+// EAC-01/D2: the forced-commit budget is jittered with the same percentage as
+// the interval gate so it never turns into a second metronome.
+bool WriteIsRedundant(const ValidatedCameraState& st, const Vector3& want,
+    float minDeltaDeg, float jitterPct, std::uint64_t nowUs, float* pendingDegOut)
+{
+    if (pendingDegOut) *pendingDegOut = 0.f;
+    const float threshold = std::clamp(minDeltaDeg, 0.f, 0.5f);
+    if (threshold <= 0.f) return false;
+    if (!Finite(want) || !Finite(st.liveForward)) return false;
+
+    const float wantLen = std::sqrt(want.x * want.x + want.y * want.y + want.z * want.z);
+    const float liveLen = std::sqrt(st.liveForward.x * st.liveForward.x +
+        st.liveForward.y * st.liveForward.y + st.liveForward.z * st.liveForward.z);
+    if (!(wantLen > 0.9f && wantLen < 1.1f && liveLen > 0.9f && liveLen < 1.1f))
+        return false;
+
+    const float dot = (want.x * st.liveForward.x + want.y * st.liveForward.y +
+        want.z * st.liveForward.z) / (wantLen * liveLen);
+    const float deg = std::acos(std::clamp(dot, -1.f, 1.f)) * (180.f / kPi);
+    if (pendingDegOut) *pendingDegOut = deg;
+    if (deg >= threshold) return false;
+    const float pct = std::clamp(jitterPct, 0.f, 50.f);
+    const float unit = static_cast<float>(NextWriteRandom() & 0xFFFFu) / 65535.f;
+    const float forcedUs = static_cast<float>(kForcedCommitUs) *
+        (1.f + (unit * 2.f - 1.f) * (pct * 0.01f));
+    return nowUs - g_lastCommitUs < static_cast<std::uint64_t>(forcedUs);
+}
+
 bool CommitCameraAngles(const ValidatedCameraState& st, float yaw, float pitch,
     WriteOutcome& outcome, float* writtenRotYawOut = nullptr)
 {
@@ -1086,6 +1317,21 @@ bool CommitCameraAngles(const ValidatedCameraState& st, float yaw, float pitch,
     Vector3 right = RightFromYaw(yaw);
     Vector3 up = UpFromYawPitch(yaw, pitch);
     AimQuat q = QuatFromBasis(right, up, forward);
+    // EAC-05: never push a degenerate basis into the game. A single bad tick
+    // used to write NaNs and left the camera unusable until the next write.
+    if (!Finite(forward) || !Finite(right) || !Finite(up) ||
+        !std::isfinite(q.x) || !std::isfinite(q.y) || !std::isfinite(q.z) ||
+        !std::isfinite(q.w))
+        return false;
+    // ...and never push a non-unit basis either: the game normalises on read,
+    // so a skewed quaternion silently bends the view instead of snapping.
+    {
+        const float fLen = std::sqrt(forward.x * forward.x + forward.y * forward.y +
+            forward.z * forward.z);
+        const float qLen2 = q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w;
+        if (!(fLen > 0.99f && fLen < 1.01f) || !(qLen2 > 0.85f && qLen2 < 1.15f))
+            return false;
+    }
 
     const auto nearestTurnYaw = [](float currentYaw, float targetYawRad) {
         float d = std::fmod(targetYawRad - currentYaw, 2.f * kPi);
@@ -1560,6 +1806,19 @@ static void StopAimWorkerLocked()
     g_triggerDebugActive.store(false, std::memory_order_relaxed);
     g_triggerDebugState.store("off", std::memory_order_relaxed);
     Keyboard::SetAsyncKeyPolling(false);
+    // EAC-01/03/04: forget the last emitted state so a restarted worker does
+    // not skip its first write as "redundant".
+    g_lastWriteTick = 0;
+    g_lastCommitUs = 0;
+    g_lastSpreadWriteUs = 0;
+    g_recoilWriteModel = 0;
+    g_lastRecoilWrite = {};
+    ResetBoneEscalation(-1);
+    g_breathNextMs = 0;
+    g_breathUntilMs = 0;
+    g_rateWindowStartMs = 0;
+    g_rateWindowCommits = 0;
+    g_writesPerSec = 0;
 }
 
 void StartAimWorker()
@@ -1568,6 +1827,8 @@ void StartAimWorker()
     StopAimWorkerLocked();
     StartRecoilWorkerLocked();
     Keyboard::SetAsyncKeyPolling(true);
+    // EAC-02: fresh cadence seed per worker start (steady clock, odd-limited).
+    g_writeJitterState = static_cast<std::uint32_t>(SteadyUs()) | 1u;
     g_aimWorkerStop.store(false, std::memory_order_relaxed);
     g_aimWorkerThread = std::thread([] {
         VeoxInstallSeTranslator();
@@ -2012,6 +2273,23 @@ void Tick()
     dbg.triggerState = g_triggerDebugState.load(std::memory_order_relaxed);
     dbg.predictionSource = !cfg.Prediction ? "off" : "waiting for target";
 
+    // EAC-09: 1 s commit-rate window plus lifetime gate counters, published
+    // for the debug HUD (and thus for the VERIFICATION sheet). Evaluated before
+    // the early returns so the numbers stay live while aim is idle.
+    {
+        const std::uint64_t telNowMs = GetTickCount64();
+        if (g_rateWindowStartMs == 0 || telNowMs - g_rateWindowStartMs >= 1000) {
+            g_rateWindowStartMs = telNowMs;
+            g_writesPerSec = g_rateWindowCommits;
+            g_rateWindowCommits = 0;
+        }
+        dbg.writesPerSec = static_cast<int>(g_writesPerSec);
+        dbg.commits = static_cast<int>(g_commitCount.load(std::memory_order_relaxed));
+        dbg.skipsRedundant = static_cast<int>(g_skipRedundant.load(std::memory_order_relaxed));
+        dbg.skipsSpread = static_cast<int>(g_skipSpread.load(std::memory_order_relaxed));
+        dbg.skipsRecoil = static_cast<int>(g_skipRecoil.load(std::memory_order_relaxed));
+    }
+
     const auto stopAiming = [] {
         if (g_wasAiming) {
             Base::Hardware::Session().Cancel(Base::Hardware::Source::Aim);
@@ -2030,6 +2308,10 @@ void Tick()
         g_haveLastInputAngles = false;
         g_writeHealthy = false;
         g_lastVerdict = "-";
+        // EAC-06: a fresh track re-arms the breath schedule.
+        g_breathNextMs = 0;
+        g_breathUntilMs = 0;
+        g_trackingSinceMs = 0;
     };
 
     auto clearLastRejected = []() {
@@ -2126,6 +2408,7 @@ void Tick()
         g_vehicleExitLockUntilMs = 0;
 
     const std::uint64_t nowMs = GetTickCount64();
+
     if (snapshot->entities.empty()) {
         const bool vehicleGrace = WaitingForVehicleExit(cfg.KeepLockAfterVehicleExit, false, false, nowMs);
         if (!vehicleGrace)
@@ -2262,6 +2545,11 @@ void Tick()
             continue;
         }
 
+        // TASK 12: keep the hit counter of the tracked target fed while it is a
+        // legal candidate, then let it override the bone below.
+        if (tracked && cfg.BoneEscalation && !headOverride)
+            NoteEscalationHealth(ent, cfg, nowMs);
+
         const bool isLocked = tracked && cfg.HardLock;
         const bool keepingAfterExit = tracked && nowMs < g_vehicleExitLockUntilMs;
         const bool canKeepOutsideFov = tracked && (isLocked || headOverride);
@@ -2271,6 +2559,23 @@ void Tick()
         if (!selectSampledBone && activeBone == 5) {
             // Head & Body (natural random variation per engagement)
             activeBone = g_humanize.PickHeadOrBodyBone(ent.entityId, SteadyUs());
+        }
+        // TASK 12b: escalated engagement. Head visible -> head. Head covered
+        // (only legs sticking out) -> the exposed anchor nearest the crosshair
+        // instead of the configured bone, which would point into the car body.
+        // Nothing lower visible -> the normal path below, as before.
+        Vector3 escalationPoint{};
+        bool haveEscalationPoint = false;
+        if (!selectSampledBone && g_escalateActive &&
+            g_escalateTargetId == ent.entityId) {
+            if (HeadAimable(ent, bvhLoaded)) {
+                activeBone = 0;
+            } else if (bvhLoaded &&
+                       PickVisibleEscalationPoint(ent, viewProjection, width, height,
+                           centerX, centerY, targetRadius, canKeepOutsideFov,
+                           escalationPoint)) {
+                haveEscalationPoint = true;
+            }
         }
         Vector3 point{};
         NearestBoneState bone{};
@@ -2363,14 +2668,21 @@ void Tick()
                 if (cfg.VisibleBonesOnly && bvhLoaded) { noteRejected(ent, "vis(all-bones)"); continue; }
                 point = BonePoint(ent, 2);
             }
+        } else if (haveEscalationPoint) {
+            // Already visibility-filtered and inside the cone; bypass both the
+            // dynamic fallback and the VisibleBonesOnly re-test below.
+            point = escalationPoint;
         } else {
+            const bool crouched = IsCrouched(ent);
             if (cfg.DynamicBoneFallback) {
-                // Drop to chest (bone 2) if low health or target bone occluded
+                // Low health -> chest. Occluded target bone -> the lowest anchor
+                // that is normally still exposed: pelvis when crouched (chest is
+                // behind the same cover), chest when standing.
                 if (ent.healthKnown && ent.health <= 40.f) {
                     activeBone = 2;
                 } else if (bvhLoaded &&
                            RobRunReader::IsCameraOccluded(BonePoint(ent, activeBone), 0.20f, true, ent.inVehicle, ent.vehicleId)) {
-                    activeBone = 2;
+                    activeBone = crouched ? 3 : 2;
                 }
             }
 
@@ -2378,8 +2690,13 @@ void Tick()
             if (cfg.VisibleBonesOnly && bvhLoaded) {
                 if (RobRunReader::IsCameraOccluded(point, 0.20f, true, ent.inVehicle, ent.vehicleId)) {
                     bool altFound = false;
-                    static const int altBones[] = { 0, 1, 2, 3 }; // Head, Neck, Chest, Pelvis
-                    for (int b : altBones) {
+                    // Crouched: prefer pelvis first - the upper body is the part
+                    // that disappeared behind the cover.
+                    static const int standingOrder[4] = { 0, 1, 2, 3 };
+                    static const int crouchedOrder[4] = { 3, 2, 1, 0 };
+                    const int* altBones = crouched ? crouchedOrder : standingOrder;
+                    for (int i = 0; i < 4; ++i) {
+                        const int b = altBones[i];
                         if (b == activeBone) continue;
                         Vector3 altPoint = BonePoint(ent, b);
                         if (!RobRunReader::IsCameraOccluded(altPoint, 0.20f, true, ent.inVehicle, ent.vehicleId)) {
@@ -2509,13 +2826,18 @@ void Tick()
             static std::mt19937 s_reactionRng{ 0x484B524Eu }; // 'HKR N'
             const float sigma = std::clamp(static_cast<float>(cfg.ReactionSigmaMs), 1.f, 100.f);
             std::normal_distribution<float> gauss(static_cast<float>(cfg.ReactionDelayMs), sigma);
-            const int delayMs = static_cast<int>(
-                std::clamp(gauss(s_reactionRng), 150.f, 250.f));
+            // Band follows the configured value instead of the old fixed
+            // 150..250 ms: a 110 ms setting still produced 150+ ms dead hand,
+            // which loses close fights. Floor 60 ms, +-70 ms around the setting.
+            const float lowMs = (std::max)(60.f, static_cast<float>(cfg.ReactionDelayMs) - 70.f);
+            const float highMs = static_cast<float>(cfg.ReactionDelayMs) + 70.f;
+            const int delayMs = static_cast<int>(std::clamp(gauss(s_reactionRng), lowMs, highMs));
             g_reactionHoldUntilMs = nowMs + static_cast<std::uint64_t>(delayMs);
         } else {
             g_reactionHoldUntilMs = 0;
         }
         g_trackingSinceMs = nowMs;
+        ResetBoneEscalation(bestId);
         if (g_jitterTargetId != bestId || g_jitterSeedBase != snapshot->sessionGeneration) {
             g_jitterTargetId = bestId;
             g_jitterSeedBase = snapshot->sessionGeneration;
@@ -2653,13 +2975,22 @@ void Tick()
             dbg.reason = "in deadzone";
             return;
         } else if (const std::uint64_t nowUs = SteadyUs();
-                   g_lastWriteTick == 0 || nowUs - g_lastWriteTick >= kWriteIntervalUs) {
+                   g_lastWriteTick == 0 ||
+                   nowUs - g_lastWriteTick >= NextWriteIntervalUs(cfg.WriteIntervalJitterPct)) {
             // g_lastWriteTick is steady_clock microseconds. dt is the real
             // elapsed time (a long stall still gets a bounded catch-up step).
             const float dtMs = g_lastWriteTick == 0
                 ? 8.f
                 : std::clamp(static_cast<float>(nowUs - g_lastWriteTick) * 0.001f, 0.5f, 25.f);
             g_lastWriteTick = nowUs;
+
+            // EAC-06: keep the gate shut for the whole "mouse lift" pause.
+            if (BreathPauseActive(nowMs)) {
+                dbg.writeOk = true;
+                dbg.writeState = "breath";
+                dbg.reason = "breath";
+                return;
+            }
 
             const bool useAbCurve = eff.smoothAlgorithm == 3 && Base::ABCurves::ContinuousStream::Available();
             const bool targetChanged = !g_smoothInit || g_smoothTarget != motionTarget;
@@ -2697,8 +3028,25 @@ void Tick()
                 const float verticalGain = 1.f - std::exp(-dtMs / (responseMs * 0.8f));
 
                 if (instantSnap) {
-                    g_curYaw = targetYaw;
-                    g_curPitch = targetPitch;
+                    const float dtSec = dtMs * 0.001f;
+                    float dYaw = targetYaw - g_curYaw;
+                    while (dYaw > kPi) dYaw -= 2.f * kPi;
+                    while (dYaw < -kPi) dYaw += 2.f * kPi;
+                    float dPitch = targetPitch - g_curPitch;
+                    // EAC-05/R5: even an "instant" snap (Smoothness 1) must pass
+                    // through the angular cap, otherwise it is a teleport step.
+                    if (cfg.MaxAngularVelocity > 0.f) {
+                        const float capRad =
+                            std::clamp(cfg.MaxAngularVelocity, 30.f, 2000.f) * (kPi / 180.f);
+                        const float ang = std::hypot(dYaw, dPitch);
+                        if (ang > 1e-6f) {
+                            const float stepRad = (std::min)(ang, capRad * dtSec);
+                            dYaw = (dYaw / ang) * stepRad;
+                            dPitch = (dPitch / ang) * stepRad;
+                        }
+                    }
+                    g_curYaw += dYaw;
+                    g_curPitch = std::clamp(g_curPitch + dPitch, -1.55f, 1.55f);
                 } else {
                     if (targetChanged) {
                         const Vector3 initFwd = Finite(camState.liveForward)
@@ -2832,16 +3180,39 @@ void Tick()
 
                 WriteOutcome outcome;
                 float writtenRotYaw = 0.f;
-                g_writeHealthy = CommitCameraAngles(camState, g_curYaw, g_curPitch, outcome, &writtenRotYaw);
+                // EAC-01: skip a write whose correction is already sub-threshold.
+                // The smoothing state keeps advancing, so the value is not lost;
+                // it goes out with the next non-redundant or forced commit.
+                float pendingDeg = 0.f;
+                const Vector3 pendingDir = EulerToForward(g_curYaw, g_curPitch);
+                const bool redundant = WriteIsRedundant(camState, pendingDir,
+                    cfg.MinWriteDeltaDeg, cfg.WriteIntervalJitterPct, nowUs, &pendingDeg);
+                if (redundant) {
+                    g_skipRedundant.fetch_add(1, std::memory_order_relaxed);
+                    dbg.writeOk = true;
+                    dbg.writeState = "redundant";
+                    dbg.reason = "redundant";
+                    g_lastVerdict = "redundant";
+                } else {
+                    g_writeHealthy = CommitCameraAngles(camState, g_curYaw, g_curPitch, outcome, &writtenRotYaw);
+                    g_lastCommitUs = nowUs;
+                    if (g_writeHealthy) {
+                        g_commitCount.fetch_add(1, std::memory_order_relaxed);
+                        ++g_rateWindowCommits;
+                    }
+                }
                 dbg.tgtYawDeg = g_curYaw * 180.f / kPi;
                 dbg.tgtPitchDeg = g_curPitch * 180.f / kPi;
 
                 // Verdict on the previous write using the forward the scatter
                 // validation read fetched (before the new write replaced it).
-                if (g_haveWrittenForward && Finite(camState.liveForward))
+                if (!redundant && g_haveWrittenForward && Finite(camState.liveForward))
                     g_lastVerdict = CompareToWritten(g_writtenForward, camState.liveForward);
 
-                if (!g_writeHealthy) {
+                if (redundant) {
+                    // Nothing written: keep input-angle tracking as-is so the
+                    // resume path still compares against the same written basis.
+                } else if (!g_writeHealthy) {
                     g_haveLastInputAngles = false;
                     g_lastVerdict = "write failed";
                 } else {
@@ -3337,16 +3708,38 @@ void TickRecoilSpread()
                 const float factor = std::clamp(1.f - cfg.RecoilStrength, 0.f, 1.f);
                 cur.x *= factor;
                 cur.y *= factor;
-                TargetProcess.Write(recoilModel + rr::RecoilModel::OffsetVec,
-                    reinterpret_cast<void*>(&cur), sizeof(cur));
+                // EAC-04: the game re-applies recoil every tick, so an unchanged
+                // scaled offset means there is nothing new to say.
+                const bool unchanged = g_recoilWriteModel == recoilModel &&
+                    std::fabs(cur.x - g_lastRecoilWrite.x) < 1e-3f &&
+                    std::fabs(cur.y - g_lastRecoilWrite.y) < 1e-3f;
+                if (!unchanged) {
+                    if (TargetProcess.Write(recoilModel + rr::RecoilModel::OffsetVec,
+                        reinterpret_cast<void*>(&cur), sizeof(cur))) {
+                        g_recoilWriteModel = recoilModel;
+                        g_lastRecoilWrite = { cur.x, cur.y };
+                    }
+                } else {
+                    g_skipRecoil.fetch_add(1, std::memory_order_relaxed);
+                }
             }
         }
     }
 
     // --- No Spread: zero per-frame outputs (limited effectiveness) ---
     if (cfg.NoSpread) {
+        // EAC-03: zeroing every tick sent ~250 transactions/s for values that
+        // only matter at the shot. Cap the burst rate instead. The gate runs on
+        // steady microseconds because GetTickCount64 only steps every ~15.6 ms.
+        const std::uint64_t nowUs = SteadyUs();
+        const std::uint64_t gapUs = static_cast<std::uint64_t>(
+            std::clamp(cfg.SpreadWriteIntervalMs, 0.f, 200.f) * 1000.f);
+        const bool gapElapsed = gapUs == 0 ||
+            nowUs - g_lastSpreadWriteUs >= gapUs;
+        if (!gapElapsed)
+            g_skipSpread.fetch_add(1, std::memory_order_relaxed);
         std::uintptr_t spreadModel = 0;
-        if (ReadPtrFreshSafe(g_cachedPlayerClient + rr::PlayerClient::FakeSpread, spreadModel)) {
+        if (gapElapsed && ReadPtrFreshSafe(g_cachedPlayerClient + rr::PlayerClient::FakeSpread, spreadModel)) {
             float curSpread = 0.f, curAir = 0.f, curMove = 0.f;
             if (RobRunMemory::ReadBytesFresh(spreadModel + rr::FakeSpreadModel::Spread, &curSpread, sizeof(curSpread)) &&
                 RobRunMemory::ReadBytesFresh(spreadModel + rr::FakeSpreadModel::Air, &curAir, sizeof(curAir)) &&
@@ -3362,7 +3755,8 @@ void TickRecoilSpread()
                         spreadModel + rr::FakeSpreadModel::Air, &zero, sizeof(zero));
                     TargetProcess.AddScatterWriteRequest(scatter,
                         spreadModel + rr::FakeSpreadModel::Move, &zero, sizeof(zero));
-                    TargetProcess.ExecuteScatterWrite(scatter);
+                    if (TargetProcess.ExecuteScatterWrite(scatter))
+                        g_lastSpreadWriteUs = nowUs;
                 }
             }
         }
@@ -3429,7 +3823,7 @@ void DrawDebug()
     const char* profName = (d.activeWeaponClass >= 0 && d.activeWeaponClass < kWeaponClassCount)
         ? kWeaponClassNames[d.activeWeaponClass] : "Default";
 
-    char lines[11][160];
+    char lines[12][160];
     std::snprintf(lines[0], sizeof(lines[0]), "Aim: %s  Curve: %s  FOV: %d deg",
         d.enabled ? "on" : "off", curveName, d.activeFov);
     std::snprintf(lines[1], sizeof(lines[1]), "Menu: %s  Key: %s (%s)",
@@ -3449,7 +3843,12 @@ void DrawDebug()
     std::snprintf(lines[7], sizeof(lines[7]), "Pad: %s (%s)  LT %.2f RT %.2f  RS (%.2f, %.2f)",
         d.controllerConnected ? "on" : "off", d.controllerSource,
         d.controllerLt, d.controllerRt, d.controllerRx, d.controllerRy);
-    std::snprintf(lines[8], sizeof(lines[8]), "Reason: %s", d.reason);
+    const int aimAttempts = d.commits + d.skipsRedundant;
+    const int skippedPct = aimAttempts > 0 ? (d.skipsRedundant * 100) / aimAttempts : 0;
+    std::snprintf(lines[8], sizeof(lines[8]),
+        "EAC: %d writes/s  skip 01:%d (%d%%) 03:%d 04:%d",
+        d.writesPerSec, d.skipsRedundant, skippedPct, d.skipsSpread, d.skipsRecoil);
+    std::snprintf(lines[9], sizeof(lines[9]), "Reason: %s", d.reason);
     {
         const auto cam = RobRunReader::GetCameraDebug();
         const float angle = cam.forwardDot > -1.f
@@ -3460,11 +3859,11 @@ void DrawDebug()
             std::snprintf(pose, sizeof(pose), "pose=%lldms",
                 static_cast<long long>(cam.snapshotAgeMs));
         if (cam.nativeValid)
-            std::snprintf(lines[9], sizeof(lines[9]),
+            std::snprintf(lines[10], sizeof(lines[10]),
                 "ESP cam: native d=%.2fm a=%.1f  %s", cam.positionError, angle,
                 pose);
         else
-            std::snprintf(lines[9], sizeof(lines[9]),
+            std::snprintf(lines[10], sizeof(lines[10]),
                 "ESP cam: %s (native %s)  %s",
                 RobRunReader::GetViewProjectionSource(),
                 cam.nativeEnabled ? "not found" : "off", pose);
@@ -3477,17 +3876,17 @@ void DrawDebug()
             rej = g_lastRejected;
         }
         if (rej.entityId >= 0)
-            std::snprintf(lines[10], sizeof(lines[10]),
+            std::snprintf(lines[11], sizeof(lines[11]),
                 "Skip: id=%d [%s] why=%s px=%.0f rig=%d head=%d",
                 rej.entityId, rej.role.empty() ? "?" : rej.role.c_str(),
                 rej.reason, rej.screenDist, rej.rigValid ? 1 : 0, rej.hasHead ? 1 : 0);
         else
-            std::snprintf(lines[10], sizeof(lines[10]), "Skip: none");
+            std::snprintf(lines[11], sizeof(lines[11]), "Skip: none");
     }
 
     ImDrawList* dl = ImGui::GetBackgroundDrawList();
     const ImVec2 origin(12.f, 12.f);
-    for (int i = 0; i < 11; ++i) {
+    for (int i = 0; i < 12; ++i) {
         dl->AddText(ImVec2(origin.x + 1.f, origin.y + i * 15.f + 1.f),
             IM_COL32(36, 38, 44, 220), lines[i]);
         dl->AddText(ImVec2(origin.x, origin.y + i * 15.f),

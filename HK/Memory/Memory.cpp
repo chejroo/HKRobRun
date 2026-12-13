@@ -5,6 +5,7 @@
 #include "Misc/Perf.h"
 
 #include <atomic>
+#include <algorithm>
 #include <thread>
 #include <iostream>
 #include <chrono>
@@ -1179,6 +1180,98 @@ void Memory::RefreshProcessesFast(const char* reason) const
 	}
 }
 
+// ---------------------------------------------------------------------------
+// TASK-DMA-PACING: inter-burst pacing of DMA transfers (BSOD 0xD1 mitigation).
+// PCIe bus saturation on the game PC while shader/asset-streaming bursts
+// coincide with unbroken FPGA DMA bursts is the suspected driver-level race
+// on X570/Gen1 links. Parking the transferring thread briefly after every N
+// completed device transactions spreads DMA load; the overlay FPS cost is
+// negligible (a ~100 us pause per burst of N transfers). Scatter execution
+// paths report through NoteDmaTransfer(), and high-rate direct readers (the
+// camera worker) register their fresh samples, so every consumer drains one
+// shared process-wide burst budget.
+// ---------------------------------------------------------------------------
+namespace {
+	std::atomic<std::uint32_t> g_dmaBurstCounter{ 0 };
+
+#ifndef CREATE_WAITABLE_TIMER_HIGH_RESOLUTION
+#define CREATE_WAITABLE_TIMER_HIGH_RESOLUTION 0x00000002
+#endif
+
+	// Sub-millisecond pause with ~timer-resolution accuracy. Uses a lazy
+	// per-thread high-resolution waitable timer (sub-100 us accuracy without
+	// raising the global timer period) and falls back to std::this_thread
+	// when timer creation fails. The TLS timer handle intentionally outlives
+	// the call: HK's DMA workers are long-lived threads, so no handle is
+	// churned per transfer and none is closed on the hot path.
+	void DmaPacingPause(unsigned micros)
+	{
+		static thread_local HANDLE tlsTimer = nullptr;
+		static thread_local bool tlsTimerTried = false;
+		if (!tlsTimerTried)
+		{
+			tlsTimerTried = true;
+			tlsTimer = CreateWaitableTimerExW(nullptr, nullptr,
+				CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+		}
+		if (tlsTimer)
+		{
+			LARGE_INTEGER due{};
+			due.QuadPart = -static_cast<LONGLONG>(micros) * 10LL; // 100 ns units, relative
+			if (SetWaitableTimer(tlsTimer, &due, 0, nullptr, nullptr, FALSE))
+			{
+				WaitForSingleObject(tlsTimer, INFINITE);
+				return;
+			}
+		}
+		std::this_thread::sleep_for(std::chrono::microseconds(micros));
+	}
+}
+
+void Memory::NoteDmaTransfer()
+{
+	// Both knobs are re-read per transfer so config edits apply live; either
+	// value <= 0 disables pacing entirely.
+	const int burstLimit = ConfigInstance.Overlay.DmaReadPacingN;
+	const int pauseUs = ConfigInstance.Overlay.DmaReadPacingUs;
+	if (burstLimit <= 0 || pauseUs <= 0)
+		return;
+
+	// Shared (not per-thread) counter: the FPGA bus is one resource, so all
+	// DMA worker threads jointly drain a single burst budget. Concurrent
+	// increments can only cause an occasional extra reset or a paired pause -
+	// both benign here - and no lock is taken on the hot path.
+	const std::uint32_t transfers =
+		g_dmaBurstCounter.fetch_add(1, std::memory_order_relaxed) + 1;
+	if (transfers >= static_cast<std::uint32_t>(burstLimit))
+	{
+		g_dmaBurstCounter.store(0, std::memory_order_relaxed);
+		// EAC-08: a fixed pause produces a perfect metronome on the PCIe link.
+		// Multiply it by 1 +/-DmaReadPacingJitterPct % (default 20, 0 = fixed).
+		// Per-thread xorshift32 seeded off the steady clock: no rand() so the
+		// aim/KMBox path keeps whatever sequence it owns, no lock on the hot
+		// path. Only the pause length changes, never the transfer count (R6).
+		unsigned pauseJittered = static_cast<unsigned>(pauseUs);
+		const int jitterPct = std::clamp(ConfigInstance.Overlay.DmaReadPacingJitterPct, 0, 50);
+		if (jitterPct > 0)
+		{
+			static thread_local std::uint32_t rng = 0;
+			if (rng == 0)
+				rng = static_cast<std::uint32_t>(std::chrono::steady_clock::now()
+					.time_since_epoch().count()) | 1u;
+			rng ^= rng << 13;
+			rng ^= rng >> 17;
+			rng ^= rng << 5;
+			const float unit = static_cast<float>(rng & 0xFFFFu) / 65535.f;
+			const float factor = 1.f + (unit * 2.f - 1.f) * (jitterPct * 0.01f);
+			const int scaled = static_cast<int>(static_cast<float>(pauseUs) * factor);
+			pauseJittered = static_cast<unsigned>(
+				(std::max)(1, (std::min)(scaled, pauseUs * 4)));
+		}
+		DmaPacingPause(pauseJittered);
+	}
+}
+
 VMMDLL_SCATTER_HANDLE Memory::CreateScatterHandle()
 {
 	VMM_HANDLE vh = this->vHandle.load(std::memory_order_acquire);
@@ -1255,6 +1348,9 @@ bool Memory::ExecuteScatterWrite(VMMDLL_SCATTER_HANDLE handle)
 		return false;
 	}
 	const bool ok = VMMDLL_Scatter_Execute(handle) != 0;
+	// TASK-DMA-PACING: the execute drained the prepared write burst onto the
+	// bus; account it against the shared pacing budget.
+	NoteDmaTransfer();
 	if (!ok)
 	{
 		// Whole transaction failed: attribute it to the in-scope feature so
@@ -1281,6 +1377,9 @@ bool Memory::ExecuteReadScatter(VMMDLL_SCATTER_HANDLE handle, int pid)
 	const auto startedUs = Perf::StartTimer();
 	const auto trace = Perf::TraceAt(startedUs);
 	const bool ok = VMMDLL_Scatter_ExecuteRead(handle) != 0;
+	// TASK-DMA-PACING: the execute pushed the prepared read burst onto the
+	// bus; account it against the shared pacing budget.
+	NoteDmaTransfer();
 	if (startedUs != 0) {
 		const auto endUs = Perf::NowUs();
 		Perf::RecordScatterExecution(Perf::Metric::FreshScatter, endUs - startedUs, ok);
@@ -1307,6 +1406,9 @@ bool Memory::ExecuteWriteScatter(VMMDLL_SCATTER_HANDLE handle, int pid)
 	}
 
 	const bool ok = VMMDLL_Scatter_Execute(handle) != 0;
+	// TASK-DMA-PACING: the execute drained the prepared write burst onto the
+	// bus; account it against the shared pacing budget.
+	NoteDmaTransfer();
 	if (!ok)
 	{
 		// Whole transaction failed: attribute it to the in-scope feature so
@@ -1350,6 +1452,9 @@ bool Memory::ExecuteScatterReadCached(VMMDLL_SCATTER_HANDLE handle)
 	const auto startedUs = Perf::StartTimer();
 	const auto trace = Perf::TraceAt(startedUs);
 	const bool ok = VMMDLL_Scatter_ExecuteRead(handle) != 0;
+	// TASK-DMA-PACING: the execute pushed the prepared cached read burst onto
+	// the bus; account it against the shared pacing budget.
+	NoteDmaTransfer();
 	if (startedUs != 0) {
 		const auto endUs = Perf::NowUs();
 		Perf::RecordScatterExecution(Perf::Metric::CachedScatter, endUs - startedUs, ok);

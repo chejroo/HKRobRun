@@ -1180,8 +1180,11 @@ void DrawPlayers()
 		}
 		if (ent.inVehicle) {
 			if (pcfg.ShowInVehicleTag) stateSegs.push_back({ "[V]", stateCol });
-		} else if (ent.isCrouching) {
-			if (pcfg.ShowCrouchingTag) stateSegs.push_back({ "[C]", stateCol });
+		} else if (ent.bonePoints.valid && pcfg.ShowCrouchingTag &&
+			Skeleton::LooksCrouched(ent.bonePoints.hasHead, ent.bonePoints.hasPelvis,
+				ent.bonePoints.head, ent.bonePoints.pelvis,
+				Vector3(ent.position.x, ent.position.y + 1.f, ent.position.z))) {
+			stateSegs.push_back({ "[C]", stateCol });
 		} else if (ent.isSprinting && pcfg.ShowSprintingTag) {
 			stateSegs.push_back({ "[S]", stateCol });
 		}

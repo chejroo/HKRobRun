@@ -465,6 +465,10 @@ json SerializeOverlay(const OverlayConfig& c)
 	// MemWriteMaster is deliberately NOT serialized: the write gate always
 	// boots OFF and must be raised manually per session (TASK 1).
 	s[LIT("WriteAuditLogCsv")] = c.WriteAuditLogCsv;
+	s[LIT("DmaReadPacingN")] = c.DmaReadPacingN;
+	s[LIT("DmaReadPacingUs")] = c.DmaReadPacingUs;
+	s[LIT("DmaReadPacingJitterPct")] = c.DmaReadPacingJitterPct;
+	s[LIT("WindowTitleSuffix")] = c.WindowTitleSuffix;
 	s[LIT("CustomCameraDistance")] = c.CustomCameraDistance;
 	s[LIT("CameraDistance")] = c.CameraDistance;
 	s[LIT("FovChanger")] = c.FovChanger;
@@ -531,6 +535,23 @@ void DeserializeOverlay(OverlayConfig& c, const json& j)
 	// MemWriteMaster always deserializes to false (non-persistent master gate).
 	c.MemWriteMaster = false;
 	c.WriteAuditLogCsv = s.value(LIT("WriteAuditLogCsv"), c.WriteAuditLogCsv);
+	c.DmaReadPacingN = s.value(LIT("DmaReadPacingN"), c.DmaReadPacingN);
+	c.DmaReadPacingUs = s.value(LIT("DmaReadPacingUs"), c.DmaReadPacingUs);
+	c.DmaReadPacingJitterPct = std::clamp(
+		s.value(LIT("DmaReadPacingJitterPct"), c.DmaReadPacingJitterPct), 0, 50);
+	{
+		// EAC-07: stored suffixes come from the menu, but hand-edited configs
+		// could carry spaces or junk that would break the window class name.
+		const std::string raw = s.value(LIT("WindowTitleSuffix"), c.WindowTitleSuffix);
+		std::string clean;
+		for (char ch : raw)
+		{
+			if (((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'z') ||
+				(ch >= 'A' && ch <= 'Z')) && clean.size() < 16)
+				clean += ch;
+		}
+		c.WindowTitleSuffix = clean;
+	}
 	c.CustomCameraDistance = s.value(LIT("CustomCameraDistance"), c.CustomCameraDistance);
 	c.CameraDistance = s.value(LIT("CameraDistance"), c.CameraDistance);
 	c.FovChanger = s.value(LIT("FovChanger"), c.FovChanger);
@@ -816,6 +837,9 @@ json SerializeAim(const AimConfig& c)
 	s[LIT("BoneSwitchDelay")] = c.BoneSwitchDelay;
 	s[LIT("TargetPriority")] = c.TargetPriority;
 	s[LIT("DynamicBoneFallback")] = c.DynamicBoneFallback;
+	s[LIT("BoneEscalation")] = c.BoneEscalation;
+	s[LIT("BoneEscalationHits")] = c.BoneEscalationHits;
+	s[LIT("BoneEscalationWindowMs")] = c.BoneEscalationWindowMs;
 	s[LIT("Smoothness")] = c.Smoothness;
 	s[LIT("SmoothAlgorithm")] = c.SmoothAlgorithm;
 	s[LIT("BezierBend")] = c.BezierBend;
@@ -877,6 +901,9 @@ json SerializeAim(const AimConfig& c)
 	s[LIT("ReactionDelayMs")] = c.ReactionDelayMs;
 	s[LIT("ReactionSigmaMs")] = c.ReactionSigmaMs;
 	s[LIT("MaxAngularVelocity")] = c.MaxAngularVelocity;
+	s[LIT("WriteIntervalJitterPct")] = c.WriteIntervalJitterPct;
+	s[LIT("MinWriteDeltaDeg")] = c.MinWriteDeltaDeg;
+	s[LIT("SpreadWriteIntervalMs")] = c.SpreadWriteIntervalMs;
 	s[LIT("HandJitter")] = c.HandJitter;
 	s[LIT("HandJitterAmplitudePx")] = c.HandJitterAmplitudePx;
 	s[LIT("NoRecoil")] = c.NoRecoil;
@@ -930,6 +957,11 @@ void DeserializeAim(AimConfig& c, const json& j)
 	c.BoneSwitchDelay = std::clamp(aim.value(LIT("BoneSwitchDelay"), c.BoneSwitchDelay), 0, 1000);
 	c.TargetPriority = aim.value(LIT("TargetPriority"), c.TargetPriority);
 	c.DynamicBoneFallback = aim.value(LIT("DynamicBoneFallback"), c.DynamicBoneFallback);
+	c.BoneEscalation = aim.value(LIT("BoneEscalation"), c.BoneEscalation);
+	c.BoneEscalationHits = std::clamp(
+		aim.value(LIT("BoneEscalationHits"), c.BoneEscalationHits), 1, 5);
+	c.BoneEscalationWindowMs = std::clamp(
+		aim.value(LIT("BoneEscalationWindowMs"), c.BoneEscalationWindowMs), 200, 3000);
 	c.Smoothness = aim.value(LIT("Smoothness"), c.Smoothness);
 	c.SmoothAlgorithm = aim.value(LIT("SmoothAlgorithm"), c.SmoothAlgorithm);
 	c.BezierBend = aim.value(LIT("BezierBend"), c.BezierBend);
@@ -1000,6 +1032,12 @@ void DeserializeAim(AimConfig& c, const json& j)
 	c.ReactionDelayMs = aim.value(LIT("ReactionDelayMs"), c.ReactionDelayMs);
 	c.ReactionSigmaMs = aim.value(LIT("ReactionSigmaMs"), c.ReactionSigmaMs);
 	c.MaxAngularVelocity = aim.value(LIT("MaxAngularVelocity"), c.MaxAngularVelocity);
+	c.WriteIntervalJitterPct = std::clamp(
+		aim.value(LIT("WriteIntervalJitterPct"), c.WriteIntervalJitterPct), 0.f, 50.f);
+	c.MinWriteDeltaDeg = std::clamp(
+		aim.value(LIT("MinWriteDeltaDeg"), c.MinWriteDeltaDeg), 0.f, 0.5f);
+	c.SpreadWriteIntervalMs = std::clamp(
+		aim.value(LIT("SpreadWriteIntervalMs"), c.SpreadWriteIntervalMs), 0.f, 200.f);
 	c.HandJitter = aim.value(LIT("HandJitter"), c.HandJitter);
 	c.HandJitterAmplitudePx = aim.value(LIT("HandJitterAmplitudePx"), c.HandJitterAmplitudePx);
 	c.NoRecoil = aim.value(LIT("NoRecoil"), c.NoRecoil);

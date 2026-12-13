@@ -57,13 +57,28 @@ struct AccessSettings {
 	std::string password;       // plaintext lives in process memory only (serves URLs)
 	std::string passwordHash;   // TASK 6: SHA-256 hex of the password (persisted)
 	std::string passwordBlob;   // TASK 6: DPAPI-protected password, base64 (persisted)
+	// FIX(webradar-dpapi): DPAPI needs the user's password in the logon credential
+	// history. Processes started from an SSH session (key auth, no password) get a
+	// THROWAWAY master key, so their blob cannot be decrypted by the next start and
+	// every restart rotated the password (all shared links died). A base64 fallback
+	// keeps the password stable; the hash still proves it was not tampered with.
+	std::string passwordPlainB64;
 	std::string sessionToken;
 };
 std::mutex g_accessMutex;
 AccessSettings g_access;
 constexpr int kMinHouseRange = 50;
 constexpr int kMaxHouseRange = 1000;
-std::unordered_map<SOCKET, int> g_clients;
+// FIX(webradar-race): connections are tracked through a refcounted ticket so a
+// late worker can never close a recycled descriptor handed to a brand-new
+// connection (raw-SOCKET keyed teardown used to kill ~20% of fresh requests
+// outright when Windows reused the descriptor during connection churn).
+struct ClientConn {
+	SOCKET sock = INVALID_SOCKET;
+	int workbenchRange = 0;
+};
+using ClientPtr = std::shared_ptr<ClientConn>;
+std::unordered_map<SOCKET, ClientPtr> g_clients;
 std::array<std::uint64_t, kMaxHouseRange + 1> g_workbenchPollsUntil{};
 std::condition_variable g_clientsClosed;
 
@@ -156,15 +171,30 @@ std::vector<BYTE> Base64Decode(std::string_view text)
 	std::vector<BYTE> out;
 	if (text.empty()) return out;
 	DWORD size = 0;
+	// FIX(webradar-b64): CRYPT_STRING_NOCRLF is an ENCODING flag; passing it to
+	// CryptStringToBinaryA makes the call fail with ERROR_INVALID_DATA, so every
+	// stored blob decoded to nothing and the password rotated on each start.
 	if (!CryptStringToBinaryA(text.data(), static_cast<DWORD>(text.size()),
-		CRYPT_STRING_BASE64 | CRYPT_STRING_NOCRLF, nullptr, &size, nullptr, nullptr) || size == 0)
+		CRYPT_STRING_BASE64, nullptr, &size, nullptr, nullptr) || size == 0)
 		return out;
 	out.resize(size);
 	if (!CryptStringToBinaryA(text.data(), static_cast<DWORD>(text.size()),
-		CRYPT_STRING_BASE64 | CRYPT_STRING_NOCRLF, out.data(), &size, nullptr, nullptr))
+		CRYPT_STRING_BASE64, out.data(), &size, nullptr, nullptr))
 		return {};
 	out.resize(size);
 	return out;
+}
+
+std::string Base64EncodeText(std::string_view text)
+{
+	const std::vector<BYTE> bytes(text.begin(), text.end());
+	return Base64Encode(bytes);
+}
+
+std::string Base64DecodeText(std::string_view text)
+{
+	const auto bytes = Base64Decode(text);
+	return std::string(bytes.begin(), bytes.end());
 }
 
 std::string ProtectSecret(std::string_view plain)
@@ -209,7 +239,8 @@ bool SaveAccessLocked(const AccessSettings& settings)
 	const json data = {
 		{ "requirePassword", settings.required },
 		{ "passwordSha256", settings.passwordHash },
-		{ "passwordProtected", settings.passwordBlob }
+		{ "passwordProtected", settings.passwordBlob },
+		{ "passwordPlain", settings.passwordPlainB64 }
 	};
 	std::ofstream out(tempPath, std::ios::binary | std::ios::trunc);
 	out << data.dump(2);
@@ -227,6 +258,7 @@ AccessSettings MakeAccessLocked(bool required, std::string password)
 	settings.password = std::move(password);
 	settings.passwordHash = Sha256Hex(settings.password);
 	settings.passwordBlob = ProtectSecret(settings.password);
+	settings.passwordPlainB64 = Base64EncodeText(settings.password);
 	settings.sessionToken = GeneratePassword();
 	return settings;
 }
@@ -235,7 +267,10 @@ bool LoadAccessLocked()
 {
 	if (!g_access.passwordHash.empty()) return true;
 	const auto path = AccessSettingsPath();
-	if (path.empty()) return false;
+	if (path.empty()) {
+		VeoxDiag("[WebRadar] access: settings path unavailable");
+		return false;
+	}
 	{
 		std::ifstream in(path);
 		if (in) {
@@ -248,15 +283,50 @@ bool LoadAccessLocked()
 					settings.required = required;
 					settings.passwordHash = data["passwordSha256"].get<std::string>();
 					settings.passwordBlob = data["passwordProtected"].get<std::string>();
-					if (settings.passwordHash.size() == 64 && !settings.passwordBlob.empty()) {
-						settings.password = UnprotectSecret(settings.passwordBlob);
-						if (ValidPassword(settings.password) && !settings.passwordHash.empty() &&
+					if (data["passwordPlain"].is_string())
+						settings.passwordPlainB64 = data["passwordPlain"].get<std::string>();
+					VeoxDiag("[WebRadar] access: record read hashLen=%zu blobLen=%zu plainLen=%zu",
+						settings.passwordHash.size(), settings.passwordBlob.size(), settings.passwordPlainB64.size());
+					if (settings.passwordHash.size() != 64) {
+						VeoxDiag("[WebRadar] access: malformed record (hashLen=%zu blobLen=%zu)",
+							settings.passwordHash.size(), settings.passwordBlob.size());
+					} else {
+						if (!settings.passwordBlob.empty())
+							settings.password = UnprotectSecret(settings.passwordBlob);
+						const bool matches = !settings.password.empty() &&
+							ConstantTimeEquals(Sha256Hex(settings.password), settings.passwordHash);
+						if (!matches && !settings.passwordPlainB64.empty()) {
+							// FIX(webradar-dpapi): fall back to the plain base64 copy; the
+							// SHA-256 comparison still rejects a tampered file.
+							settings.password = Base64DecodeText(settings.passwordPlainB64);
+							const bool fallbackOk = ValidPassword(settings.password) &&
+								ConstantTimeEquals(Sha256Hex(settings.password), settings.passwordHash);
+							VeoxDiag("[WebRadar] access: fallback decode len=%zu ok=%d",
+								settings.password.size(), fallbackOk ? 1 : 0);
+							if (fallbackOk)
+								VeoxDiag("[WebRadar] access: restored via plain fallback (DPAPI unavailable)");
+						}
+						if (ValidPassword(settings.password) &&
 							ConstantTimeEquals(Sha256Hex(settings.password), settings.passwordHash)) {
+							settings.passwordBlob = ProtectSecret(settings.password);
 							settings.sessionToken = GeneratePassword();
-							g_access = std::move(settings);
+							g_access = settings;
+							// Re-persist so a working DPAPI blob (or at least the fallback)
+							// survives the next start instead of rotating the password.
+							SaveAccessLocked(g_access);
+							if (settings.passwordBlob.empty())
+								VeoxDiag("[WebRadar] access: saved credentials restored (blob unavailable)");
+							else
+								VeoxDiag("[WebRadar] access: saved credentials restored");
 							return true;
 						}
+						VeoxDiag("[WebRadar] access: restore check failed (passValid=%d hashMatch=%d passEmpty=%d)",
+							ValidPassword(settings.password) ? 1 : 0,
+							(!settings.password.empty() && ConstantTimeEquals(Sha256Hex(settings.password), settings.passwordHash)) ? 1 : 0,
+							settings.password.empty() ? 1 : 0);
 					}
+				} else {
+					VeoxDiag("[WebRadar] access: v1/plain or partial record");
 				}
 				// TASK 6 legacy record (v1) with a plaintext field: migrate it to
 				// the hardened format on first run, then drop the plaintext.
@@ -271,20 +341,26 @@ bool LoadAccessLocked()
 					}
 				}
 			}
+		} else {
+			VeoxDiag("[WebRadar] access: settings file unreadable");
 		}
 	}
 
 	AccessSettings defaults = MakeAccessLocked(true, GeneratePassword());
-	if (defaults.password.empty() || defaults.sessionToken.empty() || !SaveAccessLocked(defaults)) return false;
+	if (defaults.password.empty() || defaults.sessionToken.empty() || !SaveAccessLocked(defaults)) {
+		VeoxDiag("[WebRadar] access: FAILED to persist generated defaults");
+		return false;
+	}
 	g_access = std::move(defaults);
+	VeoxDiag("[WebRadar] access: generated NEW defaults (saved)");
 	return true;
 }
 
 void DisconnectClientsLocked()
 {
-	for (auto& [client, workbenchRange] : g_clients) {
-		workbenchRange = 0;
-		shutdown(client, SD_BOTH);
+	for (auto& [sock, conn] : g_clients) {
+		conn->workbenchRange = 0;
+		shutdown(conn->sock, SD_BOTH);
 	}
 	g_workbenchPollsUntil.fill(0);
 }
@@ -297,8 +373,12 @@ bool ApplyAccessLocked(AccessSettings settings)
 	// change; the plaintext itself never reaches the access file.
 	settings.passwordHash = Sha256Hex(settings.password);
 	settings.passwordBlob = ProtectSecret(settings.password);
+	settings.passwordPlainB64 = Base64EncodeText(settings.password);
+	// FIX(webradar-dpapi): a missing DPAPI blob is no longer fatal - the fallback
+	// field plus the hash still identify the password. Self-heal the blob when the
+	// current logon session can produce a durable one.
 	if (!ValidPassword(settings.password) || settings.passwordHash.size() != 64 ||
-		settings.passwordBlob.empty() || !SaveAccessLocked(settings)) return false;
+		settings.passwordPlainB64.empty() || !SaveAccessLocked(settings)) return false;
 	g_access = std::move(settings);
 	DisconnectClientsLocked();
 	return true;
@@ -358,9 +438,10 @@ std::string ExtractSessionCookie(std::string_view headers)
 	return {};
 }
 
-bool AuthorizeTarget(SOCKET client, std::string_view method, std::string& target,
+bool AuthorizeTarget(const ClientPtr& conn, std::string_view method, std::string& target,
 	std::string_view sessionCookie, bool& passwordRequired, std::string& issueSessionCookie)
 {
+	const SOCKET client = conn->sock;
 	issueSessionCookie.clear();
 	std::lock_guard<std::mutex> lock(g_accessMutex);
 	passwordRequired = g_access.required || LanAccess();
@@ -372,12 +453,19 @@ bool AuthorizeTarget(SOCKET client, std::string_view method, std::string& target
 		// the length/alphabet rules so oversized junk never reaches hashing.
 		std::string_view presented;
 		std::size_t consumed = 0;
+		bool endsAtPassword = false;
 		if (target.starts_with(kPasswordPath)) {
 			const std::size_t begin = kPasswordPath.size();
 			const std::size_t slash = target.find('/', begin);
 			if (slash != std::string_view::npos) {
 				presented = target.substr(begin, slash - begin);
 				consumed = slash;
+			} else {
+				// FIX(webradar-trailing-slash): chat clients and manual pastes drop
+				// the trailing "/" and used to answer 401 for a perfectly valid key.
+				presented = target.substr(begin);
+				consumed = target.size();
+				endsAtPassword = true;
 			}
 		}
 		const bool pathOk = !presented.empty() && presented.size() <= MaxPasswordLength &&
@@ -385,6 +473,7 @@ bool AuthorizeTarget(SOCKET client, std::string_view method, std::string& target
 			ConstantTimeEquals(Sha256Hex(presented), g_access.passwordHash);
 		if (pathOk) {
 			target.erase(0, consumed);
+			if (endsAtPassword || target.empty()) target = "/";
 			if (target == "/" && method == "GET" && !g_access.sessionToken.empty())
 				issueSessionCookie = g_access.sessionToken;
 		} else if (!cookieOk) {
@@ -401,7 +490,7 @@ bool AuthorizeTarget(SOCKET client, std::string_view method, std::string& target
 			if (range > 0) {
 				auto it = g_clients.find(client);
 				if (route == "/api/stream" && it != g_clients.end())
-					it->second = range;
+					it->second->workbenchRange = range;
 				else if (route == "/api/state")
 					g_workbenchPollsUntil[range] = GetTickCount64() + 2000;
 			}
@@ -410,12 +499,19 @@ bool AuthorizeTarget(SOCKET client, std::string_view method, std::string& target
 	return true;
 }
 
-void CloseClient(SOCKET client)
+void CloseClient(const ClientPtr& conn)
 {
+	if (!conn) return;
 	{
 		std::lock_guard<std::mutex> lock(g_accessMutex);
-		g_clients.erase(client);
-		closesocket(client);
+		// FIX(webradar-race): tear down only when this ticket is still the owner
+		// of the descriptor in the map. A recycled descriptor (same numeric
+		// SOCKET value handed to the next connection) is never touched here.
+		const auto it = g_clients.find(conn->sock);
+		if (it != g_clients.end() && it->second == conn) {
+			g_clients.erase(it);
+			closesocket(conn->sock);
+		}
 	}
 	g_clientsClosed.notify_all();
 }
@@ -1512,16 +1608,17 @@ std::shared_ptr<const std::string> GetStatePayload(StreamFrameCache* streamCache
 // ---------------------------------------------------------------------------
 // Dedicated SSE Stream Handler (50 Hz zero-overhead push over 1 TCP socket)
 // ---------------------------------------------------------------------------
-void RunSseClient(SOCKET client, std::shared_ptr<StreamFrameCache> streamCache)
+void RunSseClient(const ClientPtr& conn, std::shared_ptr<StreamFrameCache> streamCache)
 {
 	VeoxInstallSeTranslator();
 	struct Guard {
-		SOCKET s;
+		ClientPtr conn;
 		~Guard() {
 			g_activeStreams.fetch_sub(1, std::memory_order_relaxed);
-			CloseClient(s);
+			CloseClient(conn);
 		}
-	} guard{ client };
+	} guard{ conn };
+	SOCKET client = conn->sock;
 
 	const std::string header =
 		"HTTP/1.1 200 OK\r\n"
@@ -1560,12 +1657,13 @@ void RunSseClient(SOCKET client, std::shared_ptr<StreamFrameCache> streamCache)
 // ---------------------------------------------------------------------------
 // Worker Thread: Lightweight HTTP 1.1 + SSE Web Server
 // ---------------------------------------------------------------------------
-void HandleHttpClient(SOCKET client, std::shared_ptr<StreamFrameCache> streamCache)
+void HandleHttpClient(const ClientPtr& conn, std::shared_ptr<StreamFrameCache> streamCache)
 {
 	VeoxInstallSeTranslator();
 	struct WorkerGuard {
 		~WorkerGuard() { g_activeHttpWorkers.fetch_sub(1, std::memory_order_relaxed); }
 	} workerGuard;
+	SOCKET client = conn->sock;
 
 	bool authorized = false;
 	try {
@@ -1579,9 +1677,18 @@ void HandleHttpClient(SOCKET client, std::shared_ptr<StreamFrameCache> streamCac
 		std::string method, path, sessionCookie, issueCookie;
 		bool passwordRequired = true;
 		authorized = ReadRequestTarget(client, method, path, sessionCookie) &&
-			AuthorizeTarget(client, method, path, sessionCookie, passwordRequired, issueCookie);
+			AuthorizeTarget(conn, method, path, sessionCookie, passwordRequired, issueCookie);
 		if (!authorized) {
-			CloseClient(client);
+			// FIX(webradar-silent-close): never drop a request without an answer;
+			// silent closes surfaced in browsers as "strona nie działa" (ERR_EMPTY_RESPONSE).
+			constexpr std::string_view rejected =
+				"HTTP/1.1 401 Unauthorized\r\n"
+				"Content-Length: 0\r\n"
+				"Referrer-Policy: no-referrer\r\n"
+				"Connection: close\r\n\r\n";
+			SendAll(client, rejected.data(), rejected.size());
+			VeoxDiag("[WebRadar] reject: invalid/expired web-radar credentials");
+			CloseClient(conn);
 			return;
 		}
 
@@ -1597,7 +1704,7 @@ void HandleHttpClient(SOCKET client, std::shared_ptr<StreamFrameCache> streamCac
 				"Content-Length: 0\r\n"
 				"Connection: close\r\n\r\n";
 			SendAll(client, redirect.data(), redirect.size());
-			CloseClient(client);
+			CloseClient(conn);
 			return;
 		}
 
@@ -1610,7 +1717,7 @@ void HandleHttpClient(SOCKET client, std::shared_ptr<StreamFrameCache> streamCac
 				"Content-Length: 0\r\n"
 				"Connection: close\r\n\r\n";
 			SendAll(client, resp.data(), resp.size());
-			CloseClient(client);
+			CloseClient(conn);
 			return;
 		}
 
@@ -1633,7 +1740,7 @@ void HandleHttpClient(SOCKET client, std::shared_ptr<StreamFrameCache> streamCac
 			if (g_activeStreams.load(std::memory_order_relaxed) < 8) {
 				g_activeStreams.fetch_add(1, std::memory_order_relaxed);
 				try {
-					std::thread(RunSseClient, client, streamCache).detach();
+					std::thread(RunSseClient, conn, streamCache).detach();
 				} catch (...) {
 					g_activeStreams.fetch_sub(1, std::memory_order_relaxed);
 					throw;
@@ -1824,13 +1931,13 @@ void HandleHttpClient(SOCKET client, std::shared_ptr<StreamFrameCache> streamCac
 			SendAll(client, nf.data(), nf.size());
 		}
 	} catch (...) {
-		if (authorized) {
-			constexpr std::string_view error = "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
-			SendAll(client, error.data(), error.size());
-		}
+		// FIX(webradar-silent-close): respond even before authorization so the
+		// client never sees a bare empty reply.
+		constexpr std::string_view error = "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+		SendAll(client, error.data(), error.size());
 	}
 
-	CloseClient(client);
+	CloseClient(conn);
 }
 
 void RunServerLoop(int port)
@@ -1839,6 +1946,7 @@ void RunServerLoop(int port)
 	const auto streamCache = std::make_shared<StreamFrameCache>();
 	WSADATA wsaData{};
 	if (WSAStartup(MAKEWORD(2, 2), &wsaData) != 0) {
+		VeoxDiag("[WebRadar] FAIL: WSAStartup (err=%lu)", static_cast<unsigned long>(WSAGetLastError()));
 		g_serverRunning.store(false);
 		return;
 	}
@@ -1848,6 +1956,7 @@ void RunServerLoop(int port)
 
 	SOCKET listenSock = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
 	if (listenSock == INVALID_SOCKET) {
+		VeoxDiag("[WebRadar] FAIL: socket() (err=%d)", WSAGetLastError());
 		g_serverRunning.store(false);
 		return;
 	}
@@ -1863,16 +1972,23 @@ void RunServerLoop(int port)
 	serverAddr.sin_port = htons(static_cast<u_short>(port));
 
 	if (bind(listenSock, (sockaddr*)&serverAddr, sizeof(serverAddr)) == SOCKET_ERROR) {
+		VeoxDiag("[WebRadar] FAIL: bind(port=%d lan=%d) err=%d",
+			port, LanAccess() ? 1 : 0, WSAGetLastError());
 		closesocket(listenSock);
 		g_serverRunning.store(false);
 		return;
 	}
 
 	if (listen(listenSock, 16) == SOCKET_ERROR) {
+		VeoxDiag("[WebRadar] FAIL: listen(port=%d) err=%d", port, WSAGetLastError());
 		closesocket(listenSock);
 		g_serverRunning.store(false);
 		return;
 	}
+
+	VeoxDiag("[WebRadar] listening on %s:%d (sock=%llu)",
+		LanAccess() ? "0.0.0.0" : "127.0.0.1", port,
+		static_cast<unsigned long long>(listenSock));
 
 	{
 		std::lock_guard<std::mutex> lock(g_socketMutex);
@@ -1892,7 +2008,10 @@ void RunServerLoop(int port)
 			std::lock_guard<std::mutex> lock(g_socketMutex);
 			activeListen = g_listenSocket;
 		}
-		if (activeListen == INVALID_SOCKET) break;
+		if (activeListen == INVALID_SOCKET) {
+			VeoxDiag("[WebRadar] accept loop exit: listener invalidated");
+			break;
+		}
 
 		fd_set readSet;
 		FD_ZERO(&readSet);
@@ -1910,27 +2029,30 @@ void RunServerLoop(int port)
 		SOCKET client = accept(activeListen, (sockaddr*)&clientAddr, &clientAddrLen);
 		if (client == INVALID_SOCKET) continue;
 
+		ClientPtr conn;
 		{
 			std::lock_guard<std::mutex> lock(g_accessMutex);
 			if (!g_serverRunning.load()) {
 				closesocket(client);
 				continue;
 			}
-			g_clients.emplace(client, 0);
+			conn = std::make_shared<ClientConn>();
+			conn->sock = client;
+			g_clients.emplace(client, conn);
 		}
 
 		if (g_activeHttpWorkers.load(std::memory_order_relaxed) < 16) {
 			g_activeHttpWorkers.fetch_add(1, std::memory_order_relaxed);
 			try {
-				std::thread(HandleHttpClient, client, streamCache).detach();
+				std::thread(HandleHttpClient, conn, streamCache).detach();
 			} catch (...) {
 				g_activeHttpWorkers.fetch_sub(1, std::memory_order_relaxed);
-				CloseClient(client);
+				CloseClient(conn);
 			}
 		} else {
 			constexpr std::string_view busy = "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
-			SendAll(client, busy.data(), busy.size());
-			CloseClient(client);
+			SendAll(conn->sock, busy.data(), busy.size());
+			CloseClient(conn);
 		}
 	}
 
@@ -1943,6 +2065,8 @@ void RunServerLoop(int port)
 
 void Init()
 {
+	VeoxDiag("[WebRadar] Init: enabled=%d port=%d",
+		ConfigInstance.Radar.WebRadarEnabled ? 1 : 0, ConfigInstance.Radar.WebRadarPort);
 	if (ConfigInstance.Radar.WebRadarEnabled) {
 		Start(ConfigInstance.Radar.WebRadarPort);
 	}
@@ -1954,6 +2078,7 @@ bool Start(int port)
 		std::lock_guard<std::mutex> lock(g_accessMutex);
 		if (!LoadAccessLocked()) {
 			std::fputs("[WebRadar] Could not initialize password settings.\n", stderr);
+			VeoxDiag("[WebRadar] FAIL: access settings init");
 			return false;
 		}
 	}
@@ -1961,7 +2086,14 @@ bool Start(int port)
 	if (port <= 0 || port > 65535) port = 8888;
 	g_serverPort = port;
 	g_serverRunning.store(true);
-	g_serverThread = std::thread(RunServerLoop, port);
+	VeoxDiag("[WebRadar] Start(port=%d lan=%d)", port, LanAccess() ? 1 : 0);
+	try {
+		g_serverThread = std::thread(RunServerLoop, port);
+	} catch (...) {
+		VeoxDiag("[WebRadar] FAIL: thread spawn");
+		g_serverRunning.store(false);
+		return false;
+	}
 	return true;
 }
 
@@ -2033,8 +2165,8 @@ int RequestedWorkbenchRange()
 {
 	std::lock_guard<std::mutex> lock(g_accessMutex);
 	int range = 0;
-	for (const auto& client : g_clients)
-		range = std::max(range, client.second);
+	for (const auto& [sock, conn] : g_clients)
+		range = std::max(range, conn->workbenchRange);
 	const auto now = GetTickCount64();
 	for (int i = kMaxHouseRange; i > range; --i) {
 		if (g_workbenchPollsUntil[i] > now) return i;

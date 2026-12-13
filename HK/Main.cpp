@@ -642,7 +642,29 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int)
 		return status;
 	};
 
-	const int result = Overlay::Run(hInstance, L"HK", L"HK", callbacks);
+	// EAC-07: optional window identity suffix (V4). The class name is what
+	// FindWindow/EnumWindows keys on, so suffixing both title and class breaks
+	// "just look for HK" without renaming the binary. The config reader
+	// sanitises too; this loop is the second guard and the 16-char clip.
+	std::string windowSuffix;
+	for (char ch : ConfigInstance.Overlay.WindowTitleSuffix)
+	{
+		if (((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'z') ||
+			(ch >= 'A' && ch <= 'Z')) && windowSuffix.size() < 16)
+			windowSuffix += ch;
+	}
+	std::wstring windowClass = L"HK";
+	std::wstring windowTitle = L"HK";
+	if (!windowSuffix.empty())
+	{
+		const std::wstring wideSuffix(windowSuffix.begin(), windowSuffix.end());
+		windowClass += wideSuffix;
+		windowTitle += L" ";
+		windowTitle += wideSuffix;
+	}
+	VeoxDiag("[Main] window identity: class=HK%s", windowSuffix.c_str());
+
+	const int result = Overlay::Run(hInstance, windowTitle.c_str(), windowClass.c_str(), callbacks);
 	// Run only invokes the shutdown callback on its normal teardown path. Join
 	// here too so an early startup failure cannot leave a joinable thread for
 	// the static destructor to terminate on.

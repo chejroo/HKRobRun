@@ -42,6 +42,13 @@ struct DebugInfo {
 	int activeWeaponClass = -1;
 	std::string activeWeaponName;
 	bool profileOverrideActive = false;
+	// EAC-09: write-signature telemetry (memory path). Lifetime counters plus a
+	// 1 s commit rate, so the EAC-01/03/04/06 gates are measurable from the HUD.
+	int writesPerSec = 0;
+	int commits = 0;
+	int skipsRedundant = 0;
+	int skipsSpread = 0;
+	int skipsRecoil = 0;
 	bool controllerConnected = false;
 	const char* controllerSource = "-";
 	float controllerLt = 0.f;
