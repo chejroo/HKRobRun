@@ -62,7 +62,146 @@ audit in `OPSEC.md` — no internet endpoints, telemetry, update checks or DNS.
   `FINAL_REPORT.md`.
 - Mandatory acceptance checklist in `VERIFICATION.md`.
 
+## TASK 8 — dma-pacing
+Configurable inter-transfer pacing of DMA bursts (`HK/Memory/Memory.cpp`,
+`HK/SDK/RobRunReader.cpp`): `[Overlay] DmaReadPacingN` (default 8) and
+`DmaReadPacingUs` (default 100 µs; either ≤ 0 disables). Every scatter
+execution path (fresh + cached reads, gated writes) and the camera worker's
+fresh samples account into one process-wide burst budget via the new
+`Memory::NoteDmaTransfer()`; the Nth transfer parks its caller on a lazily
+created high-resolution waitable timer (`std::this_thread` fallback).
+Rationale: game-PC PCIe saturation while shader/asset-streaming bursts
+coincide with DMA bursts is the suspected driver-level 0xD1 race on
+X570/Gen1; spreading DMA load sharply reduces the collision probability at
+negligible FPS overlay cost. Acceptance: 15-minute live game session with
+active HK reads = zero BSOD.
+
+## TASK 9 — write-signature pass (EAC hardening, part 1)
+
+Backlog i model zagrożenia: `docs/EAC_HARDENING.md`. Wdrożone pozycje
+EAC-01…EAC-05 — wszystkie dotyczą **podpisu ruchu i zapisu**, nie architektury:
+
+- **EAC-05 walidacja wyjścia** — `CommitCameraAngles` odrzuca niepoprawny basis
+  (NaN/Inf, niejednostkowy forward/right/up) zanim cokolwiek trafi do gry
+  (`HK/Aim/AimController.cpp:1144`). Pojedynczy zły tick nie zostawia już
+  kamery w kosmosie.
+- **EAC-01 bramka redundantnych zapisów** — zapis pomijany, gdy korekta jest
+  mniejsza niż `[Aim] MinWriteDeltaDeg` (domyślnie 0,02°), z wymuszonym
+  commitem co 40 ms (`kForcedCommitUs`). Stan smoothingu dalej się liczy, więc
+  wartość nie ginie — wychodzi z następnym commitem.
+- **EAC-02 jitter kadencji** — `kWriteIntervalUs` (8 ms) mnożony przez
+  ±`[Aim] WriteIntervalJitterPct`% (domyślnie 12%, xorshift32 z ziarnem na
+  start workera). Koniec z metronomem 125,000 Hz.
+- **EAC-03 limit burstów NoSpread** — zerowanie `Spread/Air/Move` nie częściej
+  niż `[Aim] SpreadWriteIntervalMs` (domyślnie 16 ms) zamiast co tick.
+- **EAC-04 bramka zmiany recoila** — zapis `RecoilOffset` tylko gdy przeliczona
+  wartość różni się od ostatnio wysłanej o ≥1e-3 przy tym samym modelu.
+
+Tryb debug pokazuje teraz stan `redundant` w `dbg.writeState`. Wszystkie trzy
+progi mają wiersze w menu (Aim ▸ humanizacja) i clamp w deserializacji; 0 w
+którymkolwiek wyłącza daną bramkę (powrót do zachowania sprzed zmiany).
+Pozostałe pozycje backlogu (EAC-06…EAC-09) były otwarte; EAC-06 i EAC-09 domyka
+TASK 10, otwarte zostają już tylko EAC-07 (D4) i EAC-08 (D5).
+
+## TASK 10 — write-signature pass (EAC hardening, part 2: D1 + D2 domknięte)
+
+Domknięcie klas **D1** (semantyka danych i tor kamery) i **D2** (rytm zapisów)
+z `docs/EAC_HARDENING.md`; architektura bez zmian, nowych transakcji DMA brak.
+
+- **EAC-05 pełna walidacja wyjścia** — `CommitCameraAngles` odrzuca teraz także
+  basis niejednostkowy (|forward| poza 0,99–1,01) i kwaternion poza |q|² 1±0,15,
+  nie tylko NaN/Inf. Zdegenerowany basis nie wygina już cicho kamery.
+- **EAC-05/R5 luka przy instant-snap** — `Smoothness ≤ 1` przeskakiwał cap, bo
+  tryb „natychmiastowy” wpisywał kąt docelowy wprost. Teraz i on przechodzi
+  przez `MaxAngularVelocity` (cap na krok wg dt), więc nawet snap nie jest
+  teleportem dla porównania z własnym inputem gry.
+- **EAC-01/D2 jitter commitu wymuszonego** — 40 ms wymuszonego commitu mnożone
+  tym samym ±% co interwał, żeby bramka redundantna nie stała się drugim
+  metronomem (wcześniej: równo co 40 ms przy stojącym celu).
+- **EAC-06 pauzy „oddechowe”** — po >3 s ciągłego trackingu strumień kątów staje
+  na 30–80 ms co 20–40 s; bramka interwału jest zamknięta przez całą pauzę,
+  stan smoothingu liczy dalej, więc błąd schodzi pierwszym commitem po pauzie.
+  Nie odpala się w oknie reaction-delay (tam write path nie jest osiągany),
+  re-armuje się przy zmianie celu.
+- **EAC-03 na steady_clock** — limit burstów NoSpread liczył się z
+  `GetTickCount64` (krok 15,6 ms), więc 16 ms bramka realnie dawała ~31 ms;
+  teraz liczy się z `steady_clock` w mikrosekundach.
+- **EAC-09 telemetria podpisu** — liczniki pominięć EAC-01/03/04 (relaksowane
+  atomiki) plus okno 1 s na commity, widoczne w HUD przy `ShowDebug`
+  (`EAC: N writes/s  skip 01:x 03:y 04:z`). Bez tego kryteriów z sekcji 3 nie
+  da się wykazać.
+
+Progi pozostają zerowalne (`MinWriteDeltaDeg`, `WriteIntervalJitterPct`,
+`SpreadWriteIntervalMs` = 0 wyłącza daną bramkę); pauzy EAC-06 są wbudowane i
+nie mają własnego suwaka, bo nie wpływają na celowanie.
+Zakres bramek EAC-01/02/03/04/06 to tor pamięciowy (`AimType=0`); profil na
+Makcu (HID) korzysta z nich dopiero po przełączeniu na memory-aim, a NoSpread i
+recoil-assist działają w obu trybach.
+
+## TASK 11 — backlog EAC domknięty (EAC-07 D4, EAC-08 D5)
+
+Ostatnie dwie pozycje `docs/EAC_HARDENING.md`. Architektura bez zmian.
+
+- **EAC-07 sufiks okna** — `[Overlay] WindowTitleSuffix` (alnum, max 16,
+  domyślnie pusty = dotychczasowe zachowanie). Klasa okna to `HK`+sufiks, tytuł
+  `HK sufiks`; sufiks jest sanityzowany w deserializacji i drugi raz w
+  `Main.cpp` przed `Overlay::Run`. W Settings ▸ Overlay doszły `Randomize`
+  (4 znaki hex, per instalacja) i `Clear`; zmiana działa od następnego startu.
+  Nazwa procesu i binarki bez zmian, więc skrypty po `HK.exe` działają dalej.
+- **EAC-08 jitter pacingu DMA** — `[Overlay] DmaReadPacingJitterPct` (0–50,
+  domyślnie 20, 0 = stała pauza). Pauza między burstami jest mnożona przez
+  0,8–1,2 (clamp 1..4×), PRNG to per-thread xorshift32 z ziarnem ze
+  `steady_clock` — bez `rand()`, bez locka na hot path. Liczba transferów na
+  klatkę bez zmian (R6), więc budżet DMA i FPS zostają te same.
+
+Oba progi mają wiersze/komentarze w configu i clamp w deserializacji.
+
+## TASK 12 — eskalacja „body → head”
+
+Opcja celowania (Aim ▸ General): po `BoneEscalationHits` utratach HP na
+śledzonym celu w oknie `BoneEscalationWindowMs` reszta starcia celuje w głowę.
+
+- Sygnał to spadek `ent.health` między snapshotami (reader odświeża detale
+  najwyżej co 500 ms na encję), więc licznik jest detektorem serii, nie logiem
+  pelletów: przerwa dłuższa niż okno zeruje licznik, zmiana celu i utrata locka
+  też. Wzrost HP (apteczka) tylko przenosi bazę.
+- Zakres: tryby stałej kości (Head/Neck/Chest/Pelvis/Head & Body). Closest,
+  Auto i Nearest Bone pomijają eskalację, bo i tak wybierają kość co klatkę.
+- `DynamicBoneFallback` dalej działa: przy HP ≤ 40 albo zasłoniętej głowie
+  schodzi do mostka, więc eskalacja nie trzyma w ścianie.
+- Widoczność głowy jest sprawdzana **przed** przejściem: promień głowy z pose
+  (gdy reader go policzył) albo bezpośredni promień BVH z kamery. Głowa schowana
+  = eskalacja **nie** wchodzi na głowę.
+- Przypadek „nogawki spod auta": gdy głowa jest zasłonięta, eskalacja strzela w
+  widoczną część najbliższą celownikowi (szyja, mostek, miednica, biodra,
+  kolana, stopy), a nie w mostek za blachą; po odsłonięciu głowy wraca na nią
+  bez nowych trafień. Nic widocznego = normalna ścieżka kości (strzał przez
+  osłonę), jak dotąd. Bez BVH nie ma czym sprawdzać — głowa uznawana za
+  widoczną, tak jak w `VisibleBonesOnly`.
+
+### TASK 13: kucanie i latencja (korekta po testach)
+
+Objaw z gry: kucający cel = pudła, każda bliska walka przegrana.
+- `EntityData::isCrouching` było **martwe** (deklaracja bez zapisu), więc
+  `crouchHeights` nie odpalało się nigdy, a ESP nie miało tagu `[C]`.
+  Detekcja z pozy: `Skeleton::LooksCrouched` (głowa blisko miednicy, oba
+  anchory sanityzowane). Kucnięty cel: fallback syntetycznych wysokości na
+  tabelę kucania, przy zasłonięciu zejście na **miednicę** (mostek jest za tą
+  samą osłoną), w `VisibleBonesOnly` kolejność alt-kosci od miednicy. Tag `[C]`
+  w ESP działa z tej samej funkcji.
+- Reakcja: stały band 150–250 ms zamieniony na ±70 ms wokół ustawienia z
+  podłogą 60 ms (ustawienie 110 ms i tak dawało 150 ms martwej ręki).
+  Notka w menu pokazuje realny band.
+- Profil `soloaim` nastawiony na zwarcie: `TargetBone=2` + eskalacja do głowy,
+  Fov 26, Smoothness 8, EMA, reakcja 110, HardLock, switch 80 ms, cap 700 deg/s.
+- Domyślnie wyłączone, progi w deserializacji zacieśnione (1–5 trafień,
+  200–3000 ms); opcja i oba suwaki siedzą w menu i w indeksie wyszukiwania.
+  Profil `soloaim` włącza ją przy `TargetBone=5`.
+
+Brak zmian w torze zapisów: eskalacja wybiera tylko inny punkt kości.
+
 ## Open items
+
 1. **Measured build fingerprints** — PE timestamp / SizeOfImage / SHA-256 of
    GameAssembly.dll and UnityPlayer.dll for the 2026-12-10 build are still
    STALE markers in `RobRunSDK.h`. Run

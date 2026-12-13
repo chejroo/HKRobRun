@@ -1,5 +1,23 @@
 # Changelog
 
+## 2026-12-12
+
+### Radar bounds / web-radar projection
+- **Fixed the local player arrow (and every other marker) drifting away from its real position on the 2D radar, the popout full map and the web radar:** the published world bounds could keep pointing at a previously played map. `LoadSelectedMap()` returned early when the requested image was already active (skipping `CalibrateBoundsForMap()`), `Init()` only calibrated with Auto Map Select enabled, and loading a profile replaced the saved bounds without reloading the image — so e.g. Settlement bounds were projected onto the Shooter City picture (~70 m offset on every marker). Bounds are now re-calibrated whenever a map is loaded *or re-selected*, on startup regardless of Auto Map Select, and a profile load re-applies the profile's own map (`Esp/Radar.cpp`, `UI/VeoxMenu.cpp`).
+- Added `tools/bvh_bounds_overlay.py` (renders BVH collision edges on a map PNG using explicit bounds to verify calibration) and `tools/remote-webradar-state.ps1` (dumps live map/bounds/arrow position from the remote box).
+
+### Web-radar access stability
+- **Fixed the web-radar URL password rotating on every restart** (every shared link answered `401`): `Base64Decode()` passed `CRYPT_STRING_NOCRLF` to `CryptStringToBinaryA`, which is an *encoding* flag and makes the call fail with `ERROR_INVALID_DATA`, so the stored DPAPI blob always decoded to nothing and the loader generated fresh credentials on each start (`Esp/WebRadar.cpp`).
+- The access record now also keeps a base64 `passwordPlain` fallback; a DPAPI blob that cannot be decrypted (e.g. the overlay was started from an SSH session, where the logon credential history holds no password) falls back to it and the SHA-256 comparison still rejects a tampered file. A missing blob is no longer fatal and is re-protected on the next start in a healthy session.
+- `/r/<password>` without the trailing slash now authorizes and redirects instead of answering `401` (chat clients and manual pastes drop the slash).
+
+## 2026-12-11
+
+### Web Radar connection-churn fix (phone & desktop reliability)
+- **Fixed random silent request drops (~20%):** Web Radar clients keyed client teardown by the raw `SOCKET` descriptor, so a finishing worker could `closesocket()` a descriptor Windows had already recycled for the next accepted connection — killing the fresh request instantly with an empty reply (browsers showed "site can't be reached" / `ERR_EMPTY_RESPONSE`). Connections are now tracked via a refcounted `ClientConn` ticket (`shared_ptr`) and teardown verifies map ownership before closing, so a stale worker can never close a recycled descriptor (`HK/Esp/WebRadar.cpp`).
+- **No more blank replies on rejection:** credential failures now answer `401 Unauthorized`, worker spawn exhaustion answers `503`, and unexpected handler faults answer `500` instead of closing the socket without data. Rejects are logged to `hk-diag.log` (`[WebRadar] reject: invalid/expired web-radar credentials`) for easier phone-setup triage.
+- Verified on the deployment box: hash-authenticated `/r/<password>/` redirects plus SSE/JSON routes now survive sustained 20–40 request churn from loopback and the LAN interface.
+
 ## 2026-12-02
 
 ### Visibility, Skeleton & Occlusion

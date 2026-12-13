@@ -50,12 +50,29 @@ Artifact under test: `_upload/HK.zip` — first verify
 - [ ] Browser cookie name is `hk_sid`; page stylesheet references `hk-btn`,
       `hk-select` (view-source: no `veox` substring anywhere).
 - [ ] Inspect `%LOCALAPPDATA%\HK\rr\web-radar-access.json`: contains
-      `passwordSha256` + `passwordProtected`, **no `"password"` plaintext key**.
+      `passwordSha256` + `passwordProtected` + `passwordPlain` (base64, added in
+      TASK 11b because DPAPI rotates under SSH), **no `"password"` plaintext
+      key**. Base64 is reversible — treat the file as secret-bearing, not
+      secret-free.
 
 ## 5. Aim humanization (TASK 4)
 - [ ] Enable ShowDebug; on every new target pick a 150–250 ms freeze occurs
       with reason `reaction delay`, and never reappears while tracking.
 - [ ] Long tracking (>1 s) shows ±~1 px organic drift (HandJitter on).
+- [ ] Body to Head Escalation: `Target Bone = Chest`, włączone, 2 trafienia → po
+      drugim trafieniu cel przeskakuje na głowę i już tam zostaje; przy HP ≤ 40
+      z `Dynamic Bone Fallback` wraca na mostek; zmiana celu i przerwa > okna
+      zerują licznik (widać powrót na klatkę).
+- [ ] Eskalacja z zasłoniętą głową (np. za parapetem): po 2 trafieniach cel
+      **nie** idzie na głowę, zostaje na klatce; po odsłonięciu głowy przechodzi
+      na nią bez nowych trafień.
+- [ ] Eskalacja „tylko nogi spod auta”: cel za samochodem, widoczne same nogi,
+      po 2 trafieniach celownik schodzi na widoczne nogi/biodra, nie wisi na
+      mostku za blachą; po wyjściu zza auta wraca na głowę.
+- [ ] Kucający cel za niską osłoną: ESP pokazuje `[C]`, aim nie ucieka nad
+      głowę, przy zasłonięciu mostka schodzi na miednicę; po wstaniu wraca wyżej.
+- [ ] Reakcja: ustawienie 110 ms daje w praktyce ~60–180 ms (notka w menu),
+      nie stałe 150+; przy 200 ms band ~130–270 ms.
 - [ ] Flick-heavy scenario: no overshoot beyond ~400°/s (cap engaged); raising
       the slider to 2000 lifts the limiter visibly.
 
@@ -67,7 +84,41 @@ Artifact under test: `_upload/HK.zip` — first verify
 - [ ] Optional deep check: `strings HK.exe | findstr /i veox` → 0 hits
       (already verified at packaging; re-verify after any local rebuild).
 
-## Sign-off
+## 7. Write signature (TASK 9 / `docs/EAC_HARDENING.md`)
+
+- [ ] Cel stojący > 1 s przy włączonym memory-aim: `ShowDebug` pokazuje
+      `writes/s` wyraźnie niższe niż przy prowadzeniu, a licznik `skip 01`
+      rośnie; `g_lastVerdict` nie schodzi poniżej ±1 px na dłużej niż 100 ms.
+      *Nie mierzyć tego wierszami `audit.csv` — audyt zwija wiersze per
+      feature/adres co 2 s (WriteGate.cpp), więc `memory_aim` daje ~4 wiersze/s
+      niezależnie od tempa zapisów.*
+- [ ] Ciągły ogień 5 s z włączonym NoSpread/DynamicRecoil: `recoil_assist`
+      **≤ 65 wierszy/s**, rozrzut wizualnie niezmieniony.
+- [ ] 2-minutowy track: w logu/audit występują pauzy „oddechowe" (brak zapisów
+      30–80 ms), a cel nie jest tracony po pauzie. HUD `ShowDebug` pokazuje
+      w tym momencie `Write: ok  breath` / `Reason: breath` (EAC-06).
+- [ ] `ShowDebug` pokazuje linię `EAC: … writes/s  skip 01/03/04`, a przy
+      stojącym celu licznik `01` rośnie szybciej niż `writes/s` (EAC-09).
+- [ ] `audit.csv` nie zawiera `NaN`/`Inf`.
+- [ ] Wyzerowanie progów (`WriteIntervalJitterPct`, `MinWriteDeltaDeg`,
+      `SpreadWriteIntervalMs` = 0) przywraca zachowanie sprzed TASK 9;
+      pauzy EAC-06 i telemetria działają niezależnie od progów.
+
+## 8. Window identity & DMA pacing (TASK 11 / D4, D5)
+
+- [ ] Settings ▸ Overlay ▸ Window Identity ▸ Randomize → po restarcie tytuł to
+      `HK <4 znaki>`, klasa `HK<4 znaki>` (dowód: linia `[Main] window identity`
+      w `hk-diag.log`), proces nadal `HK.exe`, wsad/overlay działa.
+      `FindWindow(nullptr, "HK")` daje 0 **tylko gdy sondę uruchomisz w sesji
+      interaktywnej** — z SSH (sesja 0) okno jest w innej sesji i zwraca 0
+      niezależnie od sufiksu.
+- [ ] Clear + restart → okno znów `HK` (zgodność ze starymi narzędziami).
+- [ ] `hk-diag.log` zawiera linię `[Main] window identity: class=HK<sufiks>`.
+- [ ] 15-min sesja z domyślnym `DmaReadPacingJitterPct=20` bez 0xD1; po
+      ustawieniu 0 pauza jest stała (zachowanie sprzed TASK 11).
+
+## 9. Sign-off
+
 Record date, builder and checkbox state alongside the distributed zip hash.
 Any failure → fix, rebuild via `publish.ps1`, and repeat this sheet with the
 NEW zip hash (never redistribute under an old hash).

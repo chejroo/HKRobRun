@@ -100,7 +100,7 @@ HK employs a decoupled, multi-worker threading pipeline designed to eliminate ha
 
 ### 5. Radar, Web Radar & UI
 - **Multi-Map Radar**: Top-down radar supporting 6 calibrated map layouts (Looty Bay, Hangar, Lenny's Motel, Prison, Settlement, Settlement 2) with auto-scaling and orientation alignment.
-- **Web Radar**: Browser-accessible live radar with authentication, served over a local web server for second-screen or mobile viewing.
+- **Web Radar**: Browser-accessible live radar with authentication, served over a local web server for second-screen or mobile viewing. LAN access (`Web Radar Allow LAN`) binds `0.0.0.0` and forces the URL password. The `192.168.x.x` link only works inside the same network, and `localhost` only on the machine running the overlay — for a viewer on the internet forward TCP 8888 to the DMA PC (public IP required, CGNAT blocks it) or use a tunnel/VPN such as Tailscale or Cloudflare Tunnel. `tools/remote-webradar-link.ps1` prints the password link with the detected LAN address; the app always shows `localhost`, so swap the host by hand for remote viewers. The URL password is persisted (SHA-256 hash + DPAPI blob + base64 fallback) and survives restarts, and `/r/<password>` works with or without the trailing slash.
 - **Modular JSON Configs**: Independent serialization and hot-reloading for Player, World, Aim, Radar, Overlay, Loot Filter, and Skin settings.
 - **DirectX 11 ImGui Interface**: Clean, dark-themed menu with customizable hotkeys, color pickers, and live performance metrics.
 - **Loot Filter System**: Categorized loot filtering with per-item toggle support and icon sprites.
