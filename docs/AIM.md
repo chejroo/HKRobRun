@@ -107,6 +107,34 @@ Hardware Aim remains the explicit alternative.
   host input whenever the bitmap resolved but pointed at the wrong session.
 - "Visible bones only" reuses the ESP's animator/cull state. It is not wall
   occlusion.
+- **Body to head escalation** (Aim ▸ General, off by default; fixed-bone modes
+  only) counts health drops on the tracked entity: after `Escalation Hits`
+  drops inside `Escalation Window` the rest of that engagement aims at the
+  head. The reader refreshes entity health at most every 500 ms, so this is a
+  burst detector, not a per-pellet hit log; a break longer than the window
+  clears the count, a target switch clears it with the lock.
+  Escalation only fires **while the head is actually visible**: the reader's
+  per-pose head ray when it ran, otherwise a direct BVH ray from the camera.
+  If the head is covered — e.g. only the legs stick out from under a car —
+  escalation does not push the configured bone into the bodywork: the aim
+  switches to the exposed anchor nearest the crosshair (neck, chest, pelvis,
+  hips, knees, feet) and back to the head as soon as it clears. With no BVH
+  loaded there is nothing to test with, so escalation treats the head as
+  aimable, exactly like VisibleBonesOnly does. If no lower anchor is visible
+  either, the normal bone path applies and the aim may go through cover.
+  `Dynamic Bone Fallback`, if enabled, still drops the escalated head to the
+  chest at low health. It does not apply to Closest / Auto / Nearest Bone,
+  which pick a bone per frame anyway.
+- **Crouch**: the SDK exposes no crouch flag (`EntityData::isCrouching` is never
+  written), so the pose is used instead — head close above the pelvis
+  (`Skeleton::LooksCrouched`). A crouched target therefore gets a crouched
+  fallback: synthetic heights drop to the crouch table, and when the tracked
+  bone is occluded the aim goes to the pelvis instead of the chest (chest is
+  behind the very cover the target ducked behind). Same tag shows in ESP as
+  `[C]`.
+- **Reaction delay**: sampled ±70 ms around the configured value with a 60 ms
+  floor. The old fixed 150–250 ms band meant a 110 ms setting still produced a
+  150 ms dead hand on every target switch.
 
 ## Diagnosing "aim does nothing"
 
