@@ -40,6 +40,10 @@ public static class RnLogger
     static extern uint GetRawInputData(IntPtr hRawInput, uint cmd, IntPtr buf, ref uint size, uint headerSize);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     static extern uint GetRawInputDeviceInfoW(IntPtr dev, uint cmd, StringBuilder buf, ref uint size);
+    [DllImport("user32.dll", SetLastError = true)]
+    static extern uint GetRawInputDeviceList(IntPtr list, ref uint count, uint size);
+    [StructLayout(LayoutKind.Sequential)]
+    struct RAWINPUTDEVICELIST { public IntPtr Device; public uint Type; }
     [DllImport("user32.dll")]
     static extern bool GetMessageW(out MSG msg, IntPtr hwnd, uint min, uint max);
     [DllImport("user32.dll")]
@@ -86,17 +90,73 @@ public static class RnLogger
             if (DevIds.TryGetValue(h, out id)) return id;
             id = NextId++;
             DevIds[h] = id;
-            string name = "?";
+            string name = NameOf(h);
+            string type = TypeOf(h);
+            Devs.WriteLine(id + "\t" + h.ToInt64() + "\t" + type + "\t" + (name.Length > 0 ? name : "unknown"));
+            Devs.Flush();
+            return id;
+        }
+
+        // nazwa urzadzenia z surowego uchwytu; RDP_MOU i urzadzenia root-enumerated
+        // czesto zwracaja pusty string, wiec szukamy tez na liscie urzadzen
+        static string NameOf(IntPtr h)
+        {
+            const uint RIDI_NAME_LOCAL = 0x20000007;
             try
             {
                 uint size = 1024;
                 var sb = new StringBuilder(1024);
-                if (GetRawInputDeviceInfoW(h, RIDI_DEVICENAME, sb, ref size) > 0) name = sb.ToString();
+                if (GetRawInputDeviceInfoW(h, RIDI_NAME_LOCAL, sb, ref size) > 0 && sb.Length > 0) return sb.ToString();
             }
             catch { }
-            Devs.WriteLine(id + "\t" + h.ToInt64() + "\t" + name);
-            Devs.Flush();
-            return id;
+            try
+            {
+                uint count = 0;
+                GetRawInputDeviceList(IntPtr.Zero, ref count, (uint)Marshal.SizeOf(typeof(RAWINPUTDEVICELIST)));
+                if (count == 0 || count > 64) return "";
+                IntPtr arr = Marshal.AllocHGlobal((int)(count * Marshal.SizeOf(typeof(RAWINPUTDEVICELIST))));
+                try
+                {
+                    if (GetRawInputDeviceList(arr, ref count, (uint)Marshal.SizeOf(typeof(RAWINPUTDEVICELIST))) == uint.MaxValue) return "";
+                    int stride = Marshal.SizeOf(typeof(RAWINPUTDEVICELIST));
+                    for (int i = 0; i < count; i++)
+                    {
+                        var entry = (RAWINPUTDEVICELIST)Marshal.PtrToStructure(new IntPtr(arr.ToInt64() + i * stride), typeof(RAWINPUTDEVICELIST));
+                        if (entry.Device != h) continue;
+                        uint size = 1024;
+                        var sb = new StringBuilder(1024);
+                        if (GetRawInputDeviceInfoW(entry.Device, RIDI_NAME_LOCAL, sb, ref size) > 0) return sb.ToString();
+                    }
+                }
+                finally { Marshal.FreeHGlobal(arr); }
+            }
+            catch { }
+            return "";
+        }
+
+        static string TypeOf(IntPtr h)
+        {
+            try
+            {
+                uint count = 0;
+                GetRawInputDeviceList(IntPtr.Zero, ref count, (uint)Marshal.SizeOf(typeof(RAWINPUTDEVICELIST)));
+                if (count == 0 || count > 64) return "?";
+                IntPtr arr = Marshal.AllocHGlobal((int)(count * Marshal.SizeOf(typeof(RAWINPUTDEVICELIST))));
+                try
+                {
+                    if (GetRawInputDeviceList(arr, ref count, (uint)Marshal.SizeOf(typeof(RAWINPUTDEVICELIST))) == uint.MaxValue) return "?";
+                    int stride = Marshal.SizeOf(typeof(RAWINPUTDEVICELIST));
+                    for (int i = 0; i < count; i++)
+                    {
+                        var entry = (RAWINPUTDEVICELIST)Marshal.PtrToStructure(new IntPtr(arr.ToInt64() + i * stride), typeof(RAWINPUTDEVICELIST));
+                        if (entry.Device != h) continue;
+                        return entry.Type == 0 ? "mouse" : entry.Type == 1 ? "keyboard" : "hid";
+                    }
+                }
+                finally { Marshal.FreeHGlobal(arr); }
+            }
+            catch { }
+            return "?";
         }
     }
 
