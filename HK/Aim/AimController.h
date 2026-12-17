@@ -19,6 +19,8 @@ struct DebugInfo {
 	int entities = 0;
 	int candidates = 0;
 	int target = -1;
+	int bone = -1;
+	const char* boneNote = "-";
 	float dx = 0.f;
 	float dy = 0.f;
 	int stepX = 0;

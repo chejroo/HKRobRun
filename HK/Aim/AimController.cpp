@@ -146,6 +146,11 @@ float g_escalateLastHealth = -1.f;
 std::uint64_t g_escalateLastHitMs = 0;
 bool g_escalateActive = false;
 
+// TASK 14: cover-promotion hysteresis. Only the target that has been blocked
+// continuously keeps its timer; a new target restarts it.
+static int s_coverBlockedTarget = -1;
+static std::uint64_t s_coverBlockedSinceMs = 0;
+
 void ResetBoneEscalation(int targetId)
 {
     g_escalateTargetId = targetId;
@@ -898,66 +903,113 @@ Vector3 BonePoint(const RobRunReader::EntityData& ent, int bone)
     return Vector3(ent.position.x, ent.position.y + heights[index], ent.position.z);
 }
 
+// TASK 14: cover gate used by every bone decision below. A point counts as
+// shootable only when both the eye ray and the weapon ray are clear: over a car
+// the eye ray flies above the door while the lower muzzle ray bites the metal,
+// which is exactly the "shoots the bodywork under a visible head" report.
+bool AimPointBlocked(const RobRunReader::EntityData& ent, const Vector3& point)
+{
+    if (RobRunReader::IsCameraOccluded(point, 0.20f, true, ent.inVehicle, ent.vehicleId))
+        return true;
+    return RobRunReader::IsShotOccluded(point, ent.inVehicle, ent.vehicleId);
+}
+
 // TASK 12b: never escalate into cover. The reader's per-pose head ray is
 // authoritative when it ran this snapshot; otherwise ask the BVH directly for
 // the head anchor. Without a BVH the query degrades to "not occluded" (exactly
 // how VisibleBonesOnly behaves), so the option keeps working without maps.
 bool HeadAimable(const RobRunReader::EntityData& ent, bool bvhLoaded)
 {
-    if (ent.visibilityChecked)
-        return ent.headVisible;
     if (!bvhLoaded)
-        return true;
+        return ent.visibilityChecked ? ent.headVisible : true;
     const Vector3 head = BonePoint(ent, 0);
     if (!Finite(head))
         return false;
-    return !RobRunReader::IsCameraOccluded(head, 0.20f, true, ent.inVehicle, ent.vehicleId);
+    return !AimPointBlocked(ent, head);
 }
 
-// TASK 12b: "legs only, the rest is behind a car" case. When escalation is
-// armed but the head is covered, keep shooting the exposed lower anchor
-// nearest to the crosshair instead of pushing the configured bone into the
-// bodywork. Returns false when nothing low is visible - the caller then falls
-// back to the normal bone path (which may aim through cover, as before).
-bool PickVisibleEscalationPoint(const RobRunReader::EntityData& ent,
+struct AltAnchor {
+    const Vector3* point;
+    bool has;
+};
+
+// TASK 12b/14: "only the head sticks out over the bodywork" case. The preferred
+// bone is kept while it is clear; once it is covered, the exposed anchor nearest
+// the crosshair wins and the head is tested first (it is the part that peeks
+// over a car, hood or parapet). Returns false when nothing is visible - the
+// caller then either rejects the target or falls back to the configured bone.
+bool PickVisibleAimPoint(const RobRunReader::EntityData& ent, int preferredBone,
     const Matrix4x4& viewProjection, int width, int height,
     float centerX, float centerY, float radius, bool allowOutsideFov,
-    Vector3& out)
+    Vector3& out, int& chosenBone)
 {
+    chosenBone = -1;
     const auto& points = ent.bonePoints;
     if (!points.valid) return false;
 
     const Vector3 root(ent.position.x, ent.position.y + 1.f, ent.position.z);
     const float maxBoneDist = ent.inVehicle ? 12.f : 3.f;
-    const std::pair<const Vector3*, bool> candidates[] = {
-        { &points.neck, points.hasNeck }, { &points.chest, points.hasChest },
-        { &points.pelvis, points.hasPelvis },
+    const AltAnchor anchors[] = {
+        { &points.head, points.hasHead }, { &points.neck, points.hasNeck },
+        { &points.chest, points.hasChest }, { &points.pelvis, points.hasPelvis },
         { &points.leftHip, true }, { &points.rightHip, true },
         { &points.leftKnee, true }, { &points.rightKnee, true },
         { &points.leftFoot, true }, { &points.rightFoot, true }
     };
+    constexpr int kAnchorCount = sizeof(anchors) / sizeof(anchors[0]);
 
-    float bestDist = 0.f;
-    bool found = false;
-    for (const auto& candidate : candidates) {
-        const Vector3& point = *candidate.first;
-        if (!candidate.second || !Finite(point) ||
+    // Distance from the crosshair when the anchor is valid, inside the cone and
+    // actually shootable; false otherwise.
+    auto screenDistance = [&](int index, float& distance) {
+        const AltAnchor& anchor = anchors[index];
+        const Vector3& point = *anchor.point;
+        if (!anchor.has || !Finite(point) ||
             !Skeleton::IsValidBone(point, root, maxBoneDist))
-            continue;
+            return false;
         Vector2 screen{};
         if (!RobRunReader::ProjectWorld(viewProjection, point, width, height, screen))
-            continue;
-        if (RobRunReader::IsCameraOccluded(point, 0.20f, true, ent.inVehicle, ent.vehicleId))
-            continue;
-        const float dist = std::hypot(screen.x - centerX, screen.y - centerY);
-        if (!allowOutsideFov && dist > radius) continue;
-        if (!found || dist < bestDist) {
-            found = true;
-            bestDist = dist;
-            out = point;
+            return false;
+        distance = std::hypot(screen.x - centerX, screen.y - centerY);
+        if (!allowOutsideFov && distance > radius) return false;
+        return !AimPointBlocked(ent, point);
+    };
+
+    // 1. The configured bone stays the aim point while it is clear.
+    float distance = 0.f;
+    if (preferredBone >= 0 && preferredBone < kAnchorCount &&
+        screenDistance(preferredBone, distance)) {
+        out = *anchors[preferredBone].point;
+        chosenBone = preferredBone;
+        return true;
+    }
+
+    // 2. Head first: with the torso behind cover the head is what is exposed.
+    if (preferredBone != 0 && screenDistance(0, distance)) {
+        out = points.head;
+        chosenBone = 0;
+        return true;
+    }
+
+    // 3. Nearest exposed anchor. Crouched targets prefer the pelvis, because the
+    //    upper body is the part that ducked behind the cover.
+    const bool crouched = IsCrouched(ent);
+    static const int standingOrder[] = { 1, 2, 3, 4, 5, 6, 7, 8, 9 };
+    static const int crouchedOrder[] = { 3, 2, 1, 4, 5, 6, 7, 8, 9 };
+    const int* order = crouched ? crouchedOrder : standingOrder;
+    int bestIndex = -1;
+    float bestDistance = 0.f;
+    for (int i = 0; i < kAnchorCount - 1; ++i) {
+        const int index = order[i];
+        if (index == preferredBone) continue;
+        if (screenDistance(index, distance) && (bestIndex < 0 || distance < bestDistance)) {
+            bestIndex = index;
+            bestDistance = distance;
         }
     }
-    return found;
+    if (bestIndex < 0) return false;
+    out = *anchors[bestIndex].point;
+    chosenBone = bestIndex;
+    return true;
 }
 
 void SendRelative(int dx, int dy)
@@ -1041,7 +1093,7 @@ const RobRunReader::EntityData* FindFovPreviewTarget(const RobRunReader::Snapsho
     const AimConfig& cfg, const Matrix4x4& projection, int width, int height, float radius)
 {
     const auto* localPosition = snapshot.localPosition.IsZero() ? nullptr : &snapshot.localPosition;
-    const bool bvhLoaded = cfg.VisibleBonesOnly && RobRunReader::GetBvhStatus().loaded;
+    const bool bvhLoaded = (cfg.VisibleBonesOnly || cfg.AvoidCover) && RobRunReader::GetBvhStatus().active;
     const float centerX = width * 0.5f;
     const float centerY = height * 0.5f;
     const RobRunReader::EntityData* closest = nullptr;
@@ -1059,7 +1111,7 @@ const RobRunReader::EntityData* FindFovPreviewTarget(const RobRunReader::Snapsho
             if (!RobRunReader::ProjectWorld(projection, point, width, height, screen)) continue;
             const float distance = std::hypot(screen.x - centerX, screen.y - centerY);
             if (distance >= closestDistance) continue;
-            if (bvhLoaded && RobRunReader::IsCameraOccluded(point, 0.20f, true, ent.inVehicle, ent.vehicleId))
+            if (bvhLoaded && AimPointBlocked(ent, point))
                 continue;
             closest = &ent;
             closestDistance = distance;
@@ -2112,8 +2164,8 @@ void TickTrigger()
         if (ent.isDead) continue;
         if (cfg.SkipKnocked && ent.aimKnocked) continue;
         if (ShouldSkipByRole(ent, cfg)) continue;
-        // When BVH is loaded, rely on the live per-bone IsCameraOccluded check below
-        // instead of pre-rejecting on a potentially stale snapshot ent.visible flag.
+        // When the BVH is active, rely on the live per-bone AimPointBlocked check
+        // below instead of pre-rejecting on a potentially stale snapshot ent.visible flag.
         if (cfg.TriggerVisibleOnly && !bvhLoaded && !ent.visible) continue;
         if (haveLocalPos &&
             Distance(ent.position, snapshot->localPosition) > static_cast<float>(eff.triggerMaxDistance))
@@ -2135,8 +2187,7 @@ void TickTrigger()
                 continue;
             const float rPx = boneRadiusPx(trigBone, p);
             if (std::hypot(sc.x - centerX, sc.y - centerY) <= rPx) {
-                if (!cfg.TriggerVisibleOnly || !bvhLoaded ||
-                    !RobRunReader::IsCameraOccluded(p, 0.20f, true, ent.inVehicle, ent.vehicleId)) {
+                if (!cfg.TriggerVisibleOnly || !bvhLoaded || !AimPointBlocked(ent, p)) {
                     targetOnCrosshair = true;
                     break;
                 }
@@ -2181,7 +2232,7 @@ void TickTrigger()
             }
             if (hit) {
                 if (!cfg.TriggerVisibleOnly || !bvhLoaded ||
-                    !RobRunReader::IsCameraOccluded(hitPoint, 0.20f, true, ent.inVehicle, ent.vehicleId)) {
+                    !AimPointBlocked(ent, hitPoint)) {
                     targetOnCrosshair = true;
                     break;
                 }
@@ -2477,7 +2528,9 @@ void Tick()
         const char* predictionSource = "off";
         float radius = 0.f;
         NearestBoneState bone{};
+        int boneIndex = -1;
         bool inVehicle = false;
+        const char* aimNote = "bone";
     };
     Candidate best, last, outsideHead, recovered;
     float bestScore = 0.f;
@@ -2556,6 +2609,8 @@ void Tick()
         const float boxWidth = dynamicFov ? ProjectedTargetWidth(ent, viewProjection, width, height) : 0.f;
         const float targetRadius = TargetFovRadius(configuredRadius, boxWidth, minRadius);
         int activeBone = eff.targetBone;
+        // TASK 14: which anchor the aim actually ends up on, for the debug HUD.
+        const char* aimNote = "bone";
         if (!selectSampledBone && activeBone == 5) {
             // Head & Body (natural random variation per engagement)
             activeBone = g_humanize.PickHeadOrBodyBone(ent.entityId, SteadyUs());
@@ -2570,15 +2625,23 @@ void Tick()
             g_escalateTargetId == ent.entityId) {
             if (HeadAimable(ent, bvhLoaded)) {
                 activeBone = 0;
-            } else if (bvhLoaded &&
-                       PickVisibleEscalationPoint(ent, viewProjection, width, height,
-                           centerX, centerY, targetRadius, canKeepOutsideFov,
-                           escalationPoint)) {
-                haveEscalationPoint = true;
+                aimNote = "escalation:head";
+            } else if (bvhLoaded) {
+                int altBone = -1;
+                if (PickVisibleAimPoint(ent, -1, viewProjection, width, height,
+                        centerX, centerY, targetRadius, canKeepOutsideFov,
+                        escalationPoint, altBone)) {
+                    haveEscalationPoint = true;
+                    if (altBone >= 0) activeBone = altBone;
+                    aimNote = "escalation:alt";
+                }
             }
         }
         Vector3 point{};
         NearestBoneState bone{};
+        // TASK 14: the same cover gate also filters the per-frame bone pickers;
+        // AvoidCover arms it without turning on the animator/cull prefilter.
+        const bool coverFilter = bvhLoaded && (cfg.AvoidCover || cfg.VisibleBonesOnly);
         if (selectSampledBone) {
             if (!headOverride) {
                 bone = {ent.entityId, boneMask, boneDelay};
@@ -2601,8 +2664,7 @@ void Tick()
                 if (!RobRunReader::ProjectWorld(viewProjection, bp, width, height, projected)) continue;
                 const float distance = std::hypot(projected.x - centerX, projected.y - centerY);
                 if (!canKeepOutsideFov && distance > targetRadius) continue;
-                if (cfg.VisibleBonesOnly && bvhLoaded &&
-                    RobRunReader::IsCameraOccluded(bp, 0.20f, true, ent.inVehicle, ent.vehicleId)) continue;
+                if (coverFilter && AimPointBlocked(ent, bp)) continue;
                 if (b == bone.active) activeEligible = true;
                 if (distance < closestDistance) {
                     closest = b;
@@ -2627,8 +2689,7 @@ void Tick()
                         if (!RobRunReader::ProjectWorld(viewProjection, fb, width, height, projected)) continue;
                         const float dist = std::hypot(projected.x - centerX, projected.y - centerY);
                         if (!canKeepOutsideFov && dist > targetRadius) continue;
-                        if (cfg.VisibleBonesOnly && bvhLoaded &&
-                            RobRunReader::IsCameraOccluded(fb, 0.20f, true, ent.inVehicle, ent.vehicleId)) continue;
+                        if (coverFilter && AimPointBlocked(ent, fb)) continue;
                         if (dist < fbBestDist) {
                             fbBestDist = dist;
                             point = fb;
@@ -2643,6 +2704,7 @@ void Tick()
             } else {
                 activeBone = headOverride ? closest : bone.Select(closest, activeEligible, nowMs);
                 point = points.*Skeleton::kAimBones[activeBone].point;
+                aimNote = headOverride ? "head:override" : (autoAllBones ? "auto" : "nearest");
             }
         } else if (activeBone == 4) {
             // Closest bone to crosshair among Head, Neck, Chest, Pelvis
@@ -2651,8 +2713,7 @@ void Tick()
             static const int allBones[] = { 0, 1, 2, 3 };
             for (int b : allBones) {
                 const Vector3 bp = BonePoint(ent, b);
-                if (cfg.VisibleBonesOnly && bvhLoaded &&
-                    RobRunReader::IsCameraOccluded(bp, 0.20f, true, ent.inVehicle, ent.vehicleId))
+                if (coverFilter && AimPointBlocked(ent, bp))
                     continue;
                 Vector2 bScreen{};
                 if (!RobRunReader::ProjectWorld(viewProjection, bp, width, height, bScreen))
@@ -2665,48 +2726,60 @@ void Tick()
                 }
             }
             if (!bestBoneFound) {
-                if (cfg.VisibleBonesOnly && bvhLoaded) { noteRejected(ent, "vis(all-bones)"); continue; }
+                if (coverFilter) { noteRejected(ent, "vis(all-bones)"); continue; }
                 point = BonePoint(ent, 2);
             }
+            aimNote = "closest";
         } else if (haveEscalationPoint) {
             // Already visibility-filtered and inside the cone; bypass both the
             // dynamic fallback and the VisibleBonesOnly re-test below.
             point = escalationPoint;
+            aimNote = "escalation:alt";
         } else {
             const bool crouched = IsCrouched(ent);
             if (cfg.DynamicBoneFallback) {
-                // Low health -> chest. Occluded target bone -> the lowest anchor
-                // that is normally still exposed: pelvis when crouched (chest is
-                // behind the same cover), chest when standing.
+                // Low health -> chest, but a clear head outranks the health drop:
+                // a hurt target behind a car is still only hittable in the head.
+                // Covered target bone -> the anchor that stays exposed: pelvis
+                // when crouched (chest is behind the same cover), chest when
+                // standing.
                 if (ent.healthKnown && ent.health <= 40.f) {
-                    activeBone = 2;
-                } else if (bvhLoaded &&
-                           RobRunReader::IsCameraOccluded(BonePoint(ent, activeBone), 0.20f, true, ent.inVehicle, ent.vehicleId)) {
+                    activeBone = (coverFilter && AimPointBlocked(ent, BonePoint(ent, 0))) ? 2 : 0;
+                    aimNote = "fallback:health";
+                } else if (coverFilter && AimPointBlocked(ent, BonePoint(ent, activeBone))) {
                     activeBone = crouched ? 3 : 2;
+                    aimNote = "fallback:cover";
                 }
             }
 
             point = BonePoint(ent, activeBone);
-            if (cfg.VisibleBonesOnly && bvhLoaded) {
-                if (RobRunReader::IsCameraOccluded(point, 0.20f, true, ent.inVehicle, ent.vehicleId)) {
-                    bool altFound = false;
-                    // Crouched: prefer pelvis first - the upper body is the part
-                    // that disappeared behind the cover.
-                    static const int standingOrder[4] = { 0, 1, 2, 3 };
-                    static const int crouchedOrder[4] = { 3, 2, 1, 0 };
-                    const int* altBones = crouched ? crouchedOrder : standingOrder;
-                    for (int i = 0; i < 4; ++i) {
-                        const int b = altBones[i];
-                        if (b == activeBone) continue;
-                        Vector3 altPoint = BonePoint(ent, b);
-                        if (!RobRunReader::IsCameraOccluded(altPoint, 0.20f, true, ent.inVehicle, ent.vehicleId)) {
-                            point = altPoint;
-                            altFound = true;
-                            break;
-                        }
+            if (coverFilter && AimPointBlocked(ent, point)) {
+                // TASK 14: never shoot the bodywork under a visible head. The
+                // promotion needs the block to persist, so a grazing frame at a
+                // corner does not jerk the crosshair; the return to the
+                // configured bone is instant because the check above stops
+                // running the moment it clears.
+                bool promoteReady = true;
+                if (cfg.CoverPromoteDelayMs > 0) {
+                    if (s_coverBlockedTarget != ent.entityId) {
+                        s_coverBlockedTarget = ent.entityId;
+                        s_coverBlockedSinceMs = nowMs;
                     }
-                    if (!altFound) { noteRejected(ent, "vis(all-bones)"); continue; }
+                    promoteReady = nowMs - s_coverBlockedSinceMs >=
+                        static_cast<std::uint64_t>(cfg.CoverPromoteDelayMs);
                 }
+                Vector3 altPoint{};
+                if (promoteReady &&
+                    PickVisibleAimPoint(ent, activeBone, viewProjection, width, height,
+                        centerX, centerY, targetRadius, canKeepOutsideFov, altPoint, activeBone)) {
+                    point = altPoint;
+                    aimNote = "cover:alt";
+                } else if (cfg.VisibleBonesOnly) {
+                    noteRejected(ent, "vis(all-bones)");
+                    continue;
+                }
+            } else {
+                s_coverBlockedTarget = -1;
             }
         }
         Vector2 screen{};
@@ -2730,7 +2803,7 @@ void Tick()
             }
         }
 
-        const Candidate candidate{ent.entityId, point, screen, leadMs, predictionSource, targetRadius, bone, ent.inVehicle};
+        const Candidate candidate{ent.entityId, point, screen, leadMs, predictionSource, targetRadius, bone, activeBone, ent.inVehicle, aimNote};
         ++dbg.candidates;
 
         if (tracked) {
@@ -2849,6 +2922,8 @@ void Tick()
     g_lastTarget = bestId;
     g_lastTargetInVehicle = best.inVehicle;
     dbg.target = bestId;
+    dbg.bone = best.boneIndex;
+    dbg.boneNote = best.aimNote;
     dbg.leadMs = best.leadMs;
     dbg.predictionSource = best.predictionSource;
 
@@ -3823,7 +3898,7 @@ void DrawDebug()
     const char* profName = (d.activeWeaponClass >= 0 && d.activeWeaponClass < kWeaponClassCount)
         ? kWeaponClassNames[d.activeWeaponClass] : "Default";
 
-    char lines[12][160];
+    char lines[13][160];
     std::snprintf(lines[0], sizeof(lines[0]), "Aim: %s  Curve: %s  FOV: %d deg",
         d.enabled ? "on" : "off", curveName, d.activeFov);
     std::snprintf(lines[1], sizeof(lines[1]), "Menu: %s  Key: %s (%s)",
@@ -3850,6 +3925,13 @@ void DrawDebug()
         d.writesPerSec, d.skipsRedundant, skippedPct, d.skipsSpread, d.skipsRecoil);
     std::snprintf(lines[9], sizeof(lines[9]), "Reason: %s", d.reason);
     {
+        static const char* const kBoneNames[] = { "head", "neck", "chest", "pelvis" };
+        const char* boneName = (d.bone >= 0 && d.bone < 4) ? kBoneNames[d.bone] : "-";
+        const bool coverBvh = RobRunReader::GetBvhStatus().active;
+        std::snprintf(lines[10], sizeof(lines[10]), "Aim point: %s (%s)  cover: %s",
+            boneName, d.boneNote, coverBvh ? "checked" : "off (map/bvh)");
+    }
+    {
         const auto cam = RobRunReader::GetCameraDebug();
         const float angle = cam.forwardDot > -1.f
             ? 57.2957795f * std::acos(std::clamp(cam.forwardDot, -1.f, 1.f))
@@ -3859,11 +3941,11 @@ void DrawDebug()
             std::snprintf(pose, sizeof(pose), "pose=%lldms",
                 static_cast<long long>(cam.snapshotAgeMs));
         if (cam.nativeValid)
-            std::snprintf(lines[10], sizeof(lines[10]),
+            std::snprintf(lines[11], sizeof(lines[11]),
                 "ESP cam: native d=%.2fm a=%.1f  %s", cam.positionError, angle,
                 pose);
         else
-            std::snprintf(lines[10], sizeof(lines[10]),
+            std::snprintf(lines[11], sizeof(lines[11]),
                 "ESP cam: %s (native %s)  %s",
                 RobRunReader::GetViewProjectionSource(),
                 cam.nativeEnabled ? "not found" : "off", pose);
@@ -3876,17 +3958,17 @@ void DrawDebug()
             rej = g_lastRejected;
         }
         if (rej.entityId >= 0)
-            std::snprintf(lines[11], sizeof(lines[11]),
+            std::snprintf(lines[12], sizeof(lines[12]),
                 "Skip: id=%d [%s] why=%s px=%.0f rig=%d head=%d",
                 rej.entityId, rej.role.empty() ? "?" : rej.role.c_str(),
                 rej.reason, rej.screenDist, rej.rigValid ? 1 : 0, rej.hasHead ? 1 : 0);
         else
-            std::snprintf(lines[11], sizeof(lines[11]), "Skip: none");
+            std::snprintf(lines[12], sizeof(lines[12]), "Skip: none");
     }
 
     ImDrawList* dl = ImGui::GetBackgroundDrawList();
     const ImVec2 origin(12.f, 12.f);
-    for (int i = 0; i < 12; ++i) {
+    for (int i = 0; i < 13; ++i) {
         dl->AddText(ImVec2(origin.x + 1.f, origin.y + i * 15.f + 1.f),
             IM_COL32(36, 38, 44, 220), lines[i]);
         dl->AddText(ImVec2(origin.x, origin.y + i * 15.f),

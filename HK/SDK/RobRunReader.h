@@ -340,6 +340,11 @@ bool IsOccluded(const Vector3& origin, const Vector3& target, float tMin = 0.20f
                 bool targetInVehicle = false, int targetVehicleId = 0);
 bool IsCameraOccluded(const Vector3& target, float tMin = 0.20f, bool checkDynamic = true,
                       bool targetInVehicle = false, int targetVehicleId = 0);
+// TASK 14: same query, but from the weapon line instead of the eye - the origin
+// is dropped ~0.22 m and moved 0.35 m along the view direction. A target point
+// that clears the roof for the camera can still sit behind the door panel for
+// the bullet; aim only treats a bone as shootable when both rays are clear.
+bool IsShotOccluded(const Vector3& target, bool targetInVehicle = false, int targetVehicleId = 0);
 CollisionBVH::DynamicOccluders GetDynamicOccluders();
 
 // High-frequency live fullscreen map pan/zoom camera state (polled on the camera thread).

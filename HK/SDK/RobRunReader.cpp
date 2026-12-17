@@ -4,6 +4,12 @@
 extern void RequestReattach();
 #include "RobRunMemory.h"
 #include "KillHistory.h"
+// Optional module: present on the roulette branch, guarded so this branch builds
+// with or without it.
+#if __has_include("Roulette.h")
+#include "Roulette.h"
+#define HK_HAVE_ROULETTE 1
+#endif
 #include "Il2Cpp.h"
 #include "Memory.h"
 #include "CameraFinder.h"
@@ -247,6 +253,9 @@ static bool IsBvhActiveForCurrentLocation(bool allowUnknown = true)
 static void MarkSessionChanged()
 {
     ++sessionGeneration;
+#ifdef HK_HAVE_ROULETTE
+    RobRunRoulette::Reset();
+#endif
     Perf::SetTraceScene(sessionGeneration.load(std::memory_order_relaxed), Perf::TraceMode::Inactive);
     g_cameraInvalidated.store(true, std::memory_order_release);
     MaybeRefreshDmaCaches("sessionChanged", 0);
@@ -694,6 +703,9 @@ static std::shared_ptr<const CollisionBVH::Scene> g_bvhScene =
 static std::shared_ptr<const std::vector<std::uint8_t>> g_bvhIgnoredTriangles;
 static std::vector<std::vector<std::uint32_t>> g_bvhIgnoreHistory;
 static constexpr float kVisibilityRayStart = 0.20f;
+// TASK 14: weapon-line origin offset used by IsShotOccluded.
+static constexpr float kShotRayDrop = 0.22f;
+static constexpr float kShotRayForward = 0.35f;
 static std::string g_bvhRequestedPath;
 static std::uint64_t g_bvhLastAttemptMs = 0;
 static std::shared_ptr<const CollisionBVH::DynamicOccluders> g_dynOccluders =
@@ -1509,6 +1521,13 @@ void Init(std::uintptr_t gameAssemblyBase, std::uintptr_t unityPlayerBase)
                 const std::uintptr_t be = cachedBattleEntities;
                 const std::uintptr_t lc = cachedLocalCharacter;
                 if (bm > 0x10000) {
+#ifdef HK_HAVE_ROULETTE
+                    if (RobRunRoulette::Enabled() || RobRunRoulette::LogEnabled()) {
+                        // Read-only, cadence-gated inside the module. Kept on the
+                        // world worker so the render and aim paths never block.
+                        RobRunRoulette::Poll(cachedGame, bm, GetLocationId(), gen);
+                    }
+#endif
                     const auto battleUpdater = g_battleUpdater.load(std::memory_order_relaxed);
                     auto state = std::make_shared<RobRunWorld::State>();
                     const auto keyDoors = GetKeyDoorVisibility();
@@ -7487,8 +7506,10 @@ void UndoVisibilitySurfaceIgnore()
     g_bvhIgnoredTriangles = std::move(next);
 }
 
-bool IsOccluded(const Vector3& origin, const Vector3& target, float tMin, bool checkDynamic,
-                bool targetInVehicle, int targetVehicleId)
+// Shared body of the three visibility queries below. `origin` is either the
+// local transform, the camera or the weapon line; only the origin differs.
+static bool OccludedFrom(const Vector3& origin, const Vector3& target, float tMin,
+                         bool checkDynamic, bool targetInVehicle, int targetVehicleId)
 {
     if (!IsBvhActiveForCurrentLocation(false)) return false;
     const auto visBvh = GetVisibilityBvh();
@@ -7508,31 +7529,44 @@ bool IsOccluded(const Vector3& origin, const Vector3& target, float tMin, bool c
         localVehId, skipVeh2, skipVehicles, visBvh.ignoredTriangles.get());
 }
 
+bool IsOccluded(const Vector3& origin, const Vector3& target, float tMin, bool checkDynamic,
+                bool targetInVehicle, int targetVehicleId)
+{
+    return OccludedFrom(origin, target, tMin, checkDynamic, targetInVehicle, targetVehicleId);
+}
+
 bool IsCameraOccluded(const Vector3& target, float tMin, bool checkDynamic,
                       bool targetInVehicle, int targetVehicleId)
 {
-    if (!IsBvhActiveForCurrentLocation(false)) return false;
-    const auto visBvh = GetVisibilityBvh();
-    if (!visBvh.scene || !visBvh.scene->valid) return false;
     RobRunCamera::CameraState cam{};
     if (!GetFreshCamera(cam)) {
         const auto snap = GetSnapshot();
         if (snap) cam = snap->camera;
     }
     if (!cam.valid) return false;
-    const CollisionBVH::Float3 o{ cam.position.x, cam.position.y, cam.position.z };
-    const CollisionBVH::Float3 t{ target.x, target.y, target.z };
-    const bool carCabinSolid = ConfigInstance.Player.CarCabinSolid;
-    const bool localInVeh = g_localInVehicle.load(std::memory_order_relaxed);
-    const int  localVehId = g_localVehicleId.load(std::memory_order_relaxed);
-    const int  skipVeh2   = targetInVehicle ? targetVehicleId : 0;
-    const bool skipVehicles =
-        (localInVeh && localVehId <= 0) ||
-        (targetInVehicle && targetVehicleId <= 0);
+    return OccludedFrom(cam.position, target, tMin, checkDynamic, targetInVehicle, targetVehicleId);
+}
 
-    const auto dynSnap = checkDynamic ? LoadDynamicOccluders() : nullptr;
-    return CollisionBVH::IsOccluded(*visBvh.scene, o, t, dynSnap.get(), carCabinSolid, tMin,
-        localVehId, skipVeh2, skipVehicles, visBvh.ignoredTriangles.get());
+bool IsShotOccluded(const Vector3& target, bool targetInVehicle, int targetVehicleId)
+{
+    RobRunCamera::CameraState cam{};
+    if (!GetFreshCamera(cam)) {
+        const auto snap = GetSnapshot();
+        if (snap) cam = snap->camera;
+    }
+    if (!cam.valid) return false;
+    // The muzzle sits below the sight line and closer to the target than the
+    // eye. Tracing from there catches the shots that bite a hood, door or
+    // parapet the camera ray flies over.
+    const float forward = std::sqrt(cam.forward.x * cam.forward.x +
+                                    cam.forward.z * cam.forward.z);
+    Vector3 origin = cam.position;
+    if (forward > 1.0e-4f) {
+        origin.x += cam.forward.x / forward * kShotRayForward;
+        origin.z += cam.forward.z / forward * kShotRayForward;
+    }
+    origin.y -= kShotRayDrop;
+    return OccludedFrom(origin, target, 0.20f, true, targetInVehicle, targetVehicleId);
 }
 
 bool GetFreshFullMapVariance(Vector2& pos, float& rot, float& cameraSize)

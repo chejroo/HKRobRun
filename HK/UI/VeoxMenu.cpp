@@ -24,6 +24,12 @@ static std::wstring PickConfigPath(bool save)
 #include "ConfigFile.h"
 #include "RobRunReader.h"
 #include "KillHistory.h"
+// Optional module (see RobRunReader.cpp): the roulette card is compiled only
+// when the header ships next to the sources.
+#if __has_include("Roulette.h")
+#include "Roulette.h"
+#define HK_HAVE_ROULETTE 1
+#endif
 #include "RobRunMemory.h"
 #include "Memory.h"
 #include "Il2Cpp.h"
@@ -1883,6 +1889,11 @@ void DrawAimGeneral()
 				SliderIntRow("Bone Switch Delay", &ConfigInstance.Aim.BoneSwitchDelay, 0, 1000, " ms");
 			else if (ConfigInstance.Aim.TargetBone != 4 && ConfigInstance.Aim.TargetBone != 5)
 				ToggleRow("Dynamic Bone Fallback", &ConfigInstance.Aim.DynamicBoneFallback);
+			ToggleRow("Avoid Cover", &ConfigInstance.Aim.AvoidCover);
+			if (ConfigInstance.Aim.AvoidCover) {
+				SliderIntRow("Cover Promote Delay", &ConfigInstance.Aim.CoverPromoteDelayMs, 0, 1000, " ms");
+				Note("Occluded target bone switches to the exposed part (head first) and returns when it clears. Needs a loaded BVH and the City map.");
+			}
 		}
 		if (!ConfigInstance.Aim.NearestBone && ConfigInstance.Aim.TargetBone != 4 &&
 			ConfigInstance.Aim.TargetBone != 6)
@@ -3758,6 +3769,54 @@ void DrawMiscGameplay()
 			Note("Probe: %zu money model(s) found (world=0x%llX)",
 				probeResults.size(), (unsigned long long)worldPtr);
 		EndCard();
+
+#ifdef HK_HAVE_ROULETTE
+		ImGui::Dummy(ImVec2(0.f, kCardGap - 7.f));
+		BeginCard("Roulette Recorder", IconKind::List, kCardW, 0.f, false, nullptr, true);
+		{
+			static bool rouletteEnabled = false;
+			if (ToggleRow("Read Roulette Model", &rouletteEnabled, false))
+				RobRunRoulette::SetEnabled(rouletteEnabled);
+			static bool rouletteLog = false;
+			if (ToggleRow("Log Results to File", &rouletteLog, false))
+				RobRunRoulette::SetLogEnabled(rouletteLog);
+
+			const auto roulette = RobRunRoulette::GetState();
+			if (roulette) {
+				Note("Class: %s | candidates %zu",
+					roulette->className.empty() ? "-" : roulette->className.c_str(),
+					roulette->candidateClasses);
+				Note("Status: %s", roulette->status.empty() ? "-" : roulette->status.c_str());
+				if (roulette->resolved && roulette->valid)
+					Note("Spins logged: %u (session)", roulette->emitted);
+				if (!roulette->recent.empty()) {
+					std::string line;
+					for (std::size_t i = 0; i < roulette->recent.size() && i < 10; ++i) {
+						if (i) line += "  ";
+						line += std::to_string(roulette->recent[i].value);
+					}
+					Note("Last: %s", line.c_str());
+				}
+				if (!roulette->logPath.empty())
+					Note("Folder: %ls", RobRunRoulette::FolderPath().c_str());
+			}
+
+			if (InlineButton("Dump Roulette Models", ImGui::GetContentRegionAvail().x)) {
+				const auto snap = RobRunReader::GetSnapshot();
+				const std::uintptr_t gameRoot = snap ? snap->game : 0;
+				const std::uintptr_t battle = snap ? snap->battleModel : 0;
+				std::string path;
+				if (RobRunRoulette::Dump(gameRoot, battle, path)) {
+					s_dumpStatusNote = "Roulette dump -> " + path;
+					Overlay::Notify("Roulette dump written", IM_COL32(70, 194, 120, 255), 2.f);
+				} else {
+					s_dumpStatusNote = "Roulette dump failed (no game attach?)";
+					Overlay::Notify("Roulette dump failed", IM_COL32(229, 83, 83, 255), 2.f);
+				}
+			}
+		}
+		EndCard();
+#endif
 
 		ImGui::Dummy(ImVec2(0.f, kCardGap - 7.f));
 		BeginCard("Session Telemetry", IconKind::List, kCardW, 0.f, false, nullptr, true);

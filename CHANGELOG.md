@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-17
+
+### Aim: cover-aware bone promotion
+- New `Aim ▸ Avoid Cover` toggle (fixed-bone modes, off by default): an occluded target bone switches to the exposed anchor nearest the crosshair instead of shooting the bodywork, and returns as soon as it clears. Promotion is hysteretic (`Cover Promote Delay`, default 120 ms) and only when the BVH is active; the aim HUD prints the chosen bone and reason.
+- New `RobRunReader::IsShotOccluded`: the same occlusion query traced from a lowered weapon line (0.22 m down, 0.35 m along the view) instead of the eye. A bone counts as shootable only when both rays are clear — the eye ray used to fly over a car door while the bullet bit the metal.
+- Vehicle occlusion model fixed: hood and trunk sections are solid up to the roof plate, the roof plate spans the whole cabin bay, and the occupant exemption now requires the ray to have travelled inside the hull. A player standing next to a parked car no longer makes the car transparent.
+- `DynamicBoneFallback` no longer forces the chest at low health when the head is the only shootable part; `Nearest Bone`, `Auto`, `Closest`, the aim-preview target and auto-fire visibility now use the same two-ray gate.
+- `tools/remote-config-soloaim.ps1` ships `AvoidCover` + `VisibleBonesOnly` on and prints both in its verification line.
+
 ## 2026-12-12
 
 ### Radar bounds / web-radar projection

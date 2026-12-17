@@ -334,9 +334,22 @@ inline bool RayVehicleOBBLocal(
     if (RayAABB(localOrig, invDir, baseMn, baseMx, tMax, tMin))
         return true;
 
-    // 2. Roof plate (top surface)
+    // 2. Hood / trunk decks: the sections outside the cabin carry no glass, so
+    //    the belt-line band is solid up to the roof plate. Without them a ray to
+    //    the chest behind a hood or a tailgate fell straight through the "window"
+    //    band, which used to span the whole body length.
+    const Float3 deckFrontMn = { -hx, -hy * 0.15f,  hz * 0.55f };
+    const Float3 deckFrontMx = {  hx,  hy * 0.75f,  hz };
+    if (RayAABB(localOrig, invDir, deckFrontMn, deckFrontMx, tMax, tMin))
+        return true;
+    const Float3 deckRearMn = { -hx, -hy * 0.15f, -hz };
+    const Float3 deckRearMx = {  hx,  hy * 0.75f, -hz * 0.55f };
+    if (RayAABB(localOrig, invDir, deckRearMn, deckRearMx, tMax, tMin))
+        return true;
+
+    // 3. Roof plate (top surface) over the cabin bay only.
     const Float3 roofMn = { -hx * 0.85f, hy * 0.75f, -hz * 0.55f };
-    const Float3 roofMx = {  hx * 0.85f, hy,          hz * 0.45f };
+    const Float3 roofMx = {  hx * 0.85f, hy,          hz * 0.55f };
     if (RayAABB(localOrig, invDir, roofMn, roofMx, tMax, tMin))
         return true;
 
@@ -624,13 +637,26 @@ inline bool IsOccluded(
                     std::abs(lo.y) <= v.halfExtents.y &&
                     std::abs(lo.z) <= v.halfExtents.z)
                     continue;
-                // Skip vehicles the target bone is sitting inside (occupant visibility)
+                // Skip vehicles the target bone is sitting inside (occupant
+                // visibility) - but only when the ray has travelled inside the
+                // hull before reaching the bone. A player standing next to a car
+                // has the chest within the old inflated box, which turned the
+                // whole car transparent and let aim shoot straight through it.
                 const Float3 relT = target - v.center;
                 const Float3 lt = { relT.x * cosY - relT.z * sinY, relT.y, relT.x * sinY + relT.z * cosY };
-                if (std::abs(lt.x) <= v.halfExtents.x + 0.15f &&
-                    std::abs(lt.y) <= v.halfExtents.y + 0.15f &&
-                    std::abs(lt.z) <= v.halfExtents.z + 0.15f)
-                    continue;
+                const bool boneInside = std::abs(lt.x) <= v.halfExtents.x &&
+                    std::abs(lt.y) <= v.halfExtents.y && std::abs(lt.z) <= v.halfExtents.z;
+                if (boneInside) {
+                    // 0.35 m back along the ray: still inside => a real occupant,
+                    // grazing the panel => the car keeps occluding.
+                    const Float3 probe = target - d * 0.35f;
+                    const Float3 relP = probe - v.center;
+                    const Float3 lp = { relP.x * cosY - relP.z * sinY, relP.y, relP.x * sinY + relP.z * cosY };
+                    if (std::abs(lp.x) <= v.halfExtents.x &&
+                        std::abs(lp.y) <= v.halfExtents.y &&
+                        std::abs(lp.z) <= v.halfExtents.z)
+                        continue;
+                }
                 if (RayVehicleOBBLocal(lo, d, v, cosY, sinY, tMax, carCabinSolid, tMin))
                     return true;
             }

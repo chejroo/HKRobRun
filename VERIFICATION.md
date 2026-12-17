@@ -71,6 +71,14 @@ Artifact under test: `_upload/HK.zip` — first verify
       mostku za blachą; po wyjściu zza auta wraca na głowę.
 - [ ] Kucający cel za niską osłoną: ESP pokazuje `[C]`, aim nie ucieka nad
       głowę, przy zasłonięciu mostka schodzi na miednicę; po wstaniu wraca wyżej.
+- [ ] `Avoid Cover` ON, cel za autem z widoczną tylko głową (City): po
+      `Cover Promote Delay` aim siedzi na głowie, `ShowDebug` pokazuje
+      `Aim point: head (cover:alt)`; po wyjściu zza auta wraca na mostek
+      (`Aim point: chest (bone)`), a strzały nie idą w blachę.
+- [ ] Cel wsiada do auta i tylko głowa wystaje z okna: aim nie zostaje na
+      zamkniętej szybie, przechodzi na widoczną głowę.
+- [ ] Poza mapą City (Hub/Cottage) HUD pokazuje `cover: off (map/bvh)`, a aim
+      zachowuje się jak przed zmianą (bez promocji, bez fałszywych osłon).
 - [ ] Reakcja: ustawienie 110 ms daje w praktyce ~60–180 ms (notka w menu),
       nie stałe 150+; przy 200 ms band ~130–270 ms.
 - [ ] Flick-heavy scenario: no overshoot beyond ~400°/s (cap engaged); raising

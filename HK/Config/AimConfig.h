@@ -59,6 +59,14 @@ public:
 	int BoneSwitchDelay = 100; // ms the next bone must stay closest
 	int TargetPriority = 0; // 0 = Crosshair FOV, 1 = 3D Distance, 2 = Lowest Health
 	bool DynamicBoneFallback = false; // drop to chest if head is occluded or low health
+	// TASK 14: per-tick cover avoidance. When the configured bone is occluded,
+	// the aim point moves to the exposed anchor nearest the crosshair (head
+	// first) instead of shooting the bodywork. Needs the BVH, independent of
+	// VisibleBonesOnly, and only applies to the fixed-bone modes.
+	bool AvoidCover = false;
+	// How long the configured bone has to stay occluded before the promotion
+	// kicks in, so one grazing frame at a corner does not jerk the crosshair.
+	int CoverPromoteDelayMs = 120;
 	// TASK 12: body -> head escalation. Once BoneEscalationHits health drops on
 	// the tracked target land inside BoneEscalationWindowMs, the rest of that
 	// engagement aims at the head; occlusion/low health still drop to chest via

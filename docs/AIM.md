@@ -105,8 +105,22 @@ Hardware Aim remains the explicit alternative.
   keyboard bitmap over DMA, the aim device's reported buttons, and the host
   keyboard. Short-circuiting on the DMA bitmap used to hide a working device or
   host input whenever the bitmap resolved but pointed at the wrong session.
-- "Visible bones only" reuses the ESP's animator/cull state. It is not wall
-  occlusion.
+- "Visible bones only" reuses the ESP's animator/cull state *and* rejects bones
+  the BVH reports as occluded while it is active.
+- **Avoid cover** (Aim ▸ Aimbot, off by default; fixed-bone modes only, needs
+  an active BVH): while the configured bone is occluded for `Cover Promote
+  Delay` (default 120 ms, 0 = instant) the aim moves to the exposed anchor
+  nearest the crosshair — head first — and returns to the configured bone the
+  moment it clears. Every candidate is tested from the eye *and* from the
+  lowered weapon line, so a point that only clears the cover for the camera
+  but not for the muzzle (the classic "shoots the door panel under a visible
+  head") is rejected. Without an active BVH the option is inert and the HUD
+  reports `cover: off (map/bvh)` with `AvoidCover` note in the aim point line.
+- Vehicle hulls are modelled per section: chassis stays solid, the cabin bay
+  stays open above the belt line (window), hood and trunk are solid up to the
+  roof plate. The "occupant" exemption only applies when the ray has already
+  travelled inside the hull, so standing next to a parked car no longer turns
+  the whole car transparent.
 - **Body to head escalation** (Aim ▸ General, off by default; fixed-bone modes
   only) counts health drops on the tracked entity: after `Escalation Hits`
   drops inside `Escalation Window` the rest of that engagement aims at the

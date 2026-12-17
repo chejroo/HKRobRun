@@ -16,14 +16,16 @@ $cfg.Aim.Enabled = $true
 $cfg.Aim.AimType = 1                       # Hardware Aim (Makcu); Memory Aim = 0 + MemWriteMaster
 $cfg.Aim.NearestBone = $false              # stala kosc zamiast flipowania z crosshair
 $cfg.Aim.NearestBoneMask = 1               # tylko przy NearestBone=$true: bit glowy
-$cfg.Aim.TargetBone = 2                    # Mostek najpierw; eskalacja po 2 trafieniach -> glowa
-$cfg.Aim.DynamicBoneFallback = $true       # zejscie: HP<=40 -> mostek, zasloniecie -> miednica (kucniety) / mostek
-$cfg.Aim.BoneEscalation = $true            # po 2 trafieniach w tulow reszta starcia -> glowa
-$cfg.Aim.BoneEscalationHits = 2
-$cfg.Aim.BoneEscalationWindowMs = 1500     # seria 2 trafien w 1,5 s; przerwa zeruje licznik
+$cfg.Aim.TargetBone = 2                    # Mostek najpierw; eskalacja po 3 trafieniach -> glowa
+$cfg.Aim.DynamicBoneFallback = $false      # z Chest to no-op bez BVH; eskalacja i tak schodzi z zaslonietej glowy
+$cfg.Aim.BoneEscalation = $true            # po 3 trafieniach w tulow reszta starcia -> glowa
+$cfg.Aim.BoneEscalationHits = 3
+$cfg.Aim.BoneEscalationWindowMs = 1800     # seria 3 trafien w 1,8 s; przerwa zeruje licznik
+$cfg.Aim.AvoidCover = $true                # zaslonieta kosc -> widoczna czesc (glowa pierwsza), powrot po odslonieciu
+$cfg.Aim.CoverPromoteDelayMs = 120         # 120 ms histerezy, zeby jeden przelotny promien nie szarpal celownikiem
 $cfg.Aim.BoneSwitchDelay = 250             # nieaktywne dla Bone 2/5; dziala przy Nearest/Auto
 $cfg.Aim.TargetPriority = 0                # Crosshair FOV
-$cfg.Aim.Smoothness = 8                    # ~30 ms odpowiedzi; 18 gubilo bliskie walki
+$cfg.Aim.Smoothness = 12                   # response ~28 ms; 18 gubilo bliskie walki
 $cfg.Aim.SmoothAlgorithm = 0               # EMA: najkrotsza droga, bez bocznego luku
 $cfg.Aim.BezierBend = 0.35
 $cfg.Aim.BezierSpeed = 1.0
@@ -31,13 +33,13 @@ $cfg.Aim.ABCurvesRenderer = $true          # 1 kHz tekstura pakietow (Makcu wyra
 $cfg.Aim.ABCurvesScale = 1.0               # dziala tylko przy SmoothAlgorithm=3
 $cfg.Aim.ABCurvesSeed = 0                  # 0 = losowy seed na cel
 $cfg.Aim.HardwareGain = 1.2                # kompensacja niskiej czulosci; 1.0-1.3 bezpieczne
-$cfg.Aim.Fov = 26                          # pelny stozek; @1080p/vfov60 to ~215 px promienia
+$cfg.Aim.Fov = 24                          # ciasny stozek; @1080p/vfov60 to ~199 px promienia
 $cfg.Aim.DynamicFov = $false
 $cfg.Aim.AimBinding = 0xA4                 # LAlt
 $cfg.Aim.SecondaryAimBinding = 0           # Off
-$cfg.Aim.HeadOverrideBinding = 0x14        # CapsLock = wymus glowe
+$cfg.Aim.HeadOverrideBinding = 0x02        # RMB = wymus glowe
 $cfg.Aim.MaxDistance = 200                 # Rob Run: dlugie strzaly rzadkie, 200 m odcina szum
-$cfg.Aim.VisibleBonesOnly = $false         # animator/cull; BVH i tak dziala w fallbacku
+$cfg.Aim.VisibleBonesOnly = $true          # animator/cull + BVH (AvoidCover); zasloniete kosci odpadaja
 $cfg.Aim.ShowFov = $true                   # okrag = realny stozek z tej samej macierzy co ESP
 $cfg.Aim.ShowDebug = $false                # HUD debug tylko na czas strojenia
 $cfg.Aim.SkipKnocked = $true
@@ -47,17 +49,17 @@ $cfg.Aim.ExpIgnorePolice = $false
 $cfg.Aim.ExpIgnoreCriminal = $false
 
 # --- Tuning / humanizacja ---
-$cfg.Aim.ReactionDelayMs = 110             # band 60-180 ms (nowy sufit/sufit liczony od wartosci)
-$cfg.Aim.ReactionSigmaMs = 25
-$cfg.Aim.MaxAngularVelocity = 700          # cap deg/s; 450 przycinanie przy bliskich flickach
-$cfg.Aim.HandJitter = $false               # stabilny tracking
-$cfg.Aim.HandJitterAmplitudePx = 0.6
-$cfg.Aim.HumanizeOffsetCm = 0.4            # mniejszy wander - mniej chybień w zwarciu
+$cfg.Aim.ReactionDelayMs = 120             # band 60-190 ms (sufit liczony od wartosci)
+$cfg.Aim.ReactionSigmaMs = 28
+$cfg.Aim.MaxAngularVelocity = 600          # cap deg/s; S3: sufit flickow ~600
+$cfg.Aim.HandJitter = $true                # S4: szum zawsze, takze na stojaku
+$cfg.Aim.HandJitterAmplitudePx = 0.8
+$cfg.Aim.HumanizeOffsetCm = 0.45           # S5/S14: nigdy idealnie w punkt
 $cfg.Aim.DeadzonePx = 0.7                  # UWAGA: tylko Memory Aim (hardware ma 0.5 px na sztywno)
 $cfg.Aim.SoftEntry = $true                 # UWAGA: tylko Memory Aim
 $cfg.Aim.Prediction = $true                # lead na strafing
 $cfg.Aim.HardLock = $true                  # nie gub celu poza stozkiem
-$cfg.Aim.TargetSwitchDelay = 80            # 200 ms trzymalo stary cel za dlugo
+$cfg.Aim.TargetSwitchDelay = 150           # S13: dwell, ale krotszy niz 200 ms - sumuje sie z reaction delay
 $cfg.Aim.KeepLockAfterVehicleExit = $true
 $cfg.Aim.ResponseMs = 0                    # 0 = response z Smoothness
 
@@ -106,10 +108,11 @@ if (-not (Test-Path $dst)) { "BRAK po zapisie: $dst"; exit 1 }
 # --- Weryfikacja prawdziwych kluczy ---
 $c = Get-Content $dst -Raw | ConvertFrom-Json
 "OK: $dst ($((Get-Item $dst).Length) bytes, backup: soloaim.json.bak)"
-'AimType={0} Bone={1} Fallback={2} Pred={3} Jitter={4} Amp={5} React={6} Fov={7} Key=0x{8:X} Head=0x{9:X} Panic=0x{10:X} Esc={11}/{12}ms' -f `
+'AimType={0} Bone={1} Fallback={2} Pred={3} Jitter={4} Amp={5} React={6} Fov={7} Key=0x{8:X} Head=0x{9:X} Panic=0x{10:X} Esc={11}/{12}ms Cover={13}/{14}ms' -f `
   $c.Aim.AimType, $c.Aim.TargetBone, $c.Aim.DynamicBoneFallback, $c.Aim.Prediction, $c.Aim.HandJitter, `
   $c.Aim.HandJitterAmplitudePx, $c.Aim.ReactionDelayMs, $c.Aim.Fov, $c.Aim.AimBinding, `
-  $c.Aim.HeadOverrideBinding, $c.Overlay.PanicBinding, $c.Aim.BoneEscalation, $c.Aim.BoneEscalationWindowMs
+  $c.Aim.HeadOverrideBinding, $c.Overlay.PanicBinding, $c.Aim.BoneEscalation, $c.Aim.BoneEscalationWindowMs, `
+  $c.Aim.AvoidCover, $c.Aim.CoverPromoteDelayMs
 '@.Trim()
 
 $b64 = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($inner))

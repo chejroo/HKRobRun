@@ -840,6 +840,8 @@ json SerializeAim(const AimConfig& c)
 	s[LIT("BoneEscalation")] = c.BoneEscalation;
 	s[LIT("BoneEscalationHits")] = c.BoneEscalationHits;
 	s[LIT("BoneEscalationWindowMs")] = c.BoneEscalationWindowMs;
+	s[LIT("AvoidCover")] = c.AvoidCover;
+	s[LIT("CoverPromoteDelayMs")] = c.CoverPromoteDelayMs;
 	s[LIT("Smoothness")] = c.Smoothness;
 	s[LIT("SmoothAlgorithm")] = c.SmoothAlgorithm;
 	s[LIT("BezierBend")] = c.BezierBend;
@@ -962,6 +964,9 @@ void DeserializeAim(AimConfig& c, const json& j)
 		aim.value(LIT("BoneEscalationHits"), c.BoneEscalationHits), 1, 5);
 	c.BoneEscalationWindowMs = std::clamp(
 		aim.value(LIT("BoneEscalationWindowMs"), c.BoneEscalationWindowMs), 200, 3000);
+	c.AvoidCover = aim.value(LIT("AvoidCover"), c.AvoidCover);
+	c.CoverPromoteDelayMs = std::clamp(
+		aim.value(LIT("CoverPromoteDelayMs"), c.CoverPromoteDelayMs), 0, 1000);
 	c.Smoothness = aim.value(LIT("Smoothness"), c.Smoothness);
 	c.SmoothAlgorithm = aim.value(LIT("SmoothAlgorithm"), c.SmoothAlgorithm);
 	c.BezierBend = aim.value(LIT("BezierBend"), c.BezierBend);
