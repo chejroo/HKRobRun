@@ -11,6 +11,13 @@ $dst = Join-Path $dir 'soloaim.json'
 if (-not (Test-Path $src)) { "BRAK: $src"; exit 1 }
 $cfg = Get-Content $src -Raw | ConvertFrom-Json
 
+# Klucze dodane po powstaniu default.json nie istnieja w starszym pliku -
+# dopisz je zamiast wywalac sie na ustawieniu wlasciwosci.
+function Set-CfgKey($obj, $name, $value) {
+  if ($obj.PSObject.Properties.Name -contains $name) { $obj.$name = $value }
+  else { $obj | Add-Member -NotePropertyName $name -NotePropertyValue $value }
+}
+
 # --- Aimbot (ogolne) ---
 $cfg.Aim.Enabled = $true
 $cfg.Aim.AimType = 1                       # Hardware Aim (Makcu); Memory Aim = 0 + MemWriteMaster
@@ -21,8 +28,8 @@ $cfg.Aim.DynamicBoneFallback = $false      # z Chest to no-op bez BVH; eskalacja
 $cfg.Aim.BoneEscalation = $true            # po 3 trafieniach w tulow reszta starcia -> glowa
 $cfg.Aim.BoneEscalationHits = 3
 $cfg.Aim.BoneEscalationWindowMs = 1800     # seria 3 trafien w 1,8 s; przerwa zeruje licznik
-$cfg.Aim.AvoidCover = $true                # zaslonieta kosc -> widoczna czesc (glowa pierwsza), powrot po odslonieciu
-$cfg.Aim.CoverPromoteDelayMs = 120         # 120 ms histerezy, zeby jeden przelotny promien nie szarpal celownikiem
+Set-CfgKey $cfg.Aim 'AvoidCover' $true     # zaslonieta kosc -> widoczna czesc (glowa pierwsza), powrot po odslonieciu
+Set-CfgKey $cfg.Aim 'CoverPromoteDelayMs' 120
 $cfg.Aim.BoneSwitchDelay = 250             # nieaktywne dla Bone 2/5; dziala przy Nearest/Auto
 $cfg.Aim.TargetPriority = 0                # Crosshair FOV
 $cfg.Aim.Smoothness = 12                   # response ~28 ms; 18 gubilo bliskie walki
@@ -90,6 +97,7 @@ $cfg.Overlay.WriteAuditLogCsv = $true
 $cfg.Radar.WebRadarEnabled = $true
 $cfg.Radar.WebRadarAllowLan = $true       # wymusza haslo (web-radar-access.json)
 $cfg.Radar.WebRadarPort = 8888
+Set-CfgKey $cfg.Radar 'BushMode' $true      # warstwa krzakow na radarze/mapie/web radarze
 
 # --- Preflight ---
 if ($cfg.Aim.AimType -eq 1) {
