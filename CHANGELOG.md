@@ -12,6 +12,7 @@
 - Vehicle occlusion model fixed: hood and trunk sections are solid up to the roof plate, the roof plate spans the whole cabin bay, and the occupant exemption now requires the ray to have travelled inside the hull. A player standing next to a parked car no longer makes the car transparent.
 - `DynamicBoneFallback` no longer forces the chest at low health when the head is the only shootable part; `Nearest Bone`, `Auto`, `Closest`, the aim-preview target and auto-fire visibility now use the same two-ray gate.
 - `tools/remote-config-soloaim.ps1` ships `AvoidCover` + `VisibleBonesOnly` on and prints both in its verification line.
+- The `soloaim` profile is now strictly aim-and-radar: player ESP, world ESP, the loot filter, the skin changer, grenade prediction and every instant/unlock shortcut are forced off, the radar keeps only players (names/distances) plus Bush Mode, and the script prints a cohesion check (`SPOJNE` / `ROZJAZD`) listing any module that would leak back on.
 
 ## 2026-12-12
 

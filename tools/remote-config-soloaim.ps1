@@ -1,4 +1,5 @@
-# Tworzy profil 'soloaim' (aim + web radar) z kopii default.json, pod Rob Run.
+# Tworzy profil 'soloaim' z kopii default.json: wlaczony TYLKO aimbot + radar
+# (minimapa, mapa, web radar z warstwa krzakow), reszta modulow wylaczona.
 # Uzycie: .\remote-config-soloaim.ps1 [-RemoteHost merli@192.168.0.97]
 # Uruchom przy zamknietej grze/aplikacji, potem wczytaj profil 'soloaim' w GUI.
 param([string]$RemoteHost = 'merli@192.168.0.97')
@@ -94,10 +95,135 @@ $cfg.Overlay.PanicMode = $false
 $cfg.Overlay.WriteAuditLogCsv = $true
 
 # --- Radar / Web Radar (telefon) ---
+$cfg.Radar.Enabled = $true                 # minimapa + mapa
+$cfg.Radar.ShowMap = $true
+$cfg.Radar.InGameMinimap = $true
+$cfg.Radar.InGameFullMap = $true
+$cfg.Radar.AutoMapSelect = $true
+$cfg.Radar.RotateWithCamera = $true
+$cfg.Radar.ShowPlayers = $true
+$cfg.Radar.ShowPlayerNames = $true
+$cfg.Radar.ShowPlayerDistances = $true
+$cfg.Radar.ShowInGameMapPlayerHeading = $true
+$cfg.Radar.InGameMapPlayers = $true
+$cfg.Radar.Hide3DEspOnFullMap = $true
 $cfg.Radar.WebRadarEnabled = $true
 $cfg.Radar.WebRadarAllowLan = $true       # wymusza haslo (web-radar-access.json)
 $cfg.Radar.WebRadarPort = 8888
 Set-CfgKey $cfg.Radar 'BushMode' $true      # warstwa krzakow na radarze/mapie/web radarze
+
+# Radar bez reszty zawartosci: przy wyloczonym world/loot ESP troby graczy maja
+# zostac same, a krzaki rysuje wlasna warstwa BushMode (niezalezna od ShowLoot).
+$cfg.Radar.ShowLoot = $false
+$cfg.Radar.ShowLootNames = $false
+$cfg.Radar.ShowValuables = $false
+$cfg.Radar.ShowContainers = $false
+$cfg.Radar.ShowDroppedBags = $false
+$cfg.Radar.ShowVehicles = $false
+$cfg.Radar.InGameMapCargo = $false
+$cfg.Radar.InGameMapDroppedBags = $false
+$cfg.Radar.InGameMapValuables = $false
+$cfg.Radar.InGameMapVehicles = $false
+$cfg.Radar.RoleCounters = $false
+$cfg.Radar.RoleCountersOnMinimap = $false
+$cfg.Radar.RoleCountersOnFullMap = $false
+$cfg.Radar.RoleCountersOnWebRadar = $false
+
+# --- Tylko aim + radar: wszystko inne OFF ---
+# Profil ma dawac wylacznie aimbot i radar. ESP graczy, world ESP, loot, skin
+# i skroty zapisu sa wylaczone, zeby ekran zostal czysty, a odczyt nie ciagnal
+# danych z nieuzywanych modulow.
+$cfg.Player.EspEnabled = $false
+$cfg.Player.Skeleton = $false
+$cfg.Player.SkeletonBoneVisCheck = $false
+$cfg.Player.BoxEsp = $false
+$cfg.Player.Chams = $false
+$cfg.Player.ChamsOutline = $false
+$cfg.Player.ChamsVisCheck = $false
+$cfg.Player.HeadCircle = $false
+$cfg.Player.HeadDot = $false
+$cfg.Player.AimLines = $false
+$cfg.Player.AimLinesCivilians = $false
+$cfg.Player.AimLinesCriminals = $false
+$cfg.Player.AimLinesPolice = $false
+$cfg.Player.OffscreenArrows = $false
+$cfg.Player.Snaplines = $false
+$cfg.Player.SpectatorAlert = $false
+$cfg.Player.StatusRing = $false
+$cfg.Player.TeammateBox = $false
+$cfg.Player.TeammateSkeleton = $false
+$cfg.Player.VisCheck = $false
+$cfg.Player.WallCheck = $false
+$cfg.Player.WeaponEsp = $false
+$cfg.Player.ShowWeaponSprite = $false
+$cfg.Player.ShowBvh = $false
+$cfg.Player.ExpMoneyHud = $false
+$cfg.Player.LookingAlert = $false
+$cfg.Player.CarCabinSolid = $true          # czesc modelu zaslon dla aimu, zostaje
+
+$cfg.World.Enabled = $false
+$cfg.World.Loot = $false
+$cfg.World.LootNodes = $false
+$cfg.World.CashLootNodes = $false
+$cfg.World.Containers = $false
+$cfg.World.Cargos = $false
+$cfg.World.CargoBoxes = $false
+$cfg.World.CargoBushes = $false
+$cfg.World.CargoCash = $false
+$cfg.World.CargoCrystals = $false
+$cfg.World.CargoDrugs = $false
+$cfg.World.CargoExchange = $false
+$cfg.World.CargoGoods = $false
+$cfg.World.LegacyCargo = $false
+$cfg.World.LegacyContainers = $false
+$cfg.World.LegacyLoot = $false
+$cfg.World.LegacyValuables = $false
+$cfg.World.DroppedBags = $false
+$cfg.World.Vehicles = $false
+$cfg.World.VehicleLoots = $false
+$cfg.World.VehicleTrunks = $false
+$cfg.World.Grenades = $false
+$cfg.World.GrenadePrediction = $false
+$cfg.World.HouseEsp = $false
+$cfg.World.HouseAutoExport = $false
+$cfg.World.StorageBoxes = $false
+$cfg.World.Shelvings = $false
+$cfg.World.CollectionTables = $false
+$cfg.World.CryptoWorkbenches = $false
+$cfg.World.DrugWorkbenches = $false
+$cfg.World.MoneyWorkbenches = $false
+$cfg.World.DefenseBlocks = $false
+$cfg.World.FirstAidCabinets = $false
+$cfg.World.FurnitureLoots = $false
+$cfg.World.BuildingLoots = $false
+$cfg.World.PlotLoots = $false
+$cfg.World.PlotContainers = $false
+$cfg.World.SafeDoors = $false
+$cfg.World.PurpleKeyDoors = $false
+$cfg.World.GoldKeyDoors = $false
+$cfg.World.SecurityAlarms = $false
+$cfg.World.SettlementCash = $false
+$cfg.World.Weed = $false
+$cfg.World.InstantLoot = $false
+$cfg.World.InstantUnlock = $false
+$cfg.World.ShowDistance = $false
+$cfg.World.ShowEmpty = $false
+$cfg.World.UnrevealedLootLabels = $false
+$cfg.World.ShowShelfContents3D = $false
+$cfg.World.ShowWorkbenchContents = $false
+$cfg.World.ShowWorkbenchLabels = $false
+$cfg.World.ShowGrowRoomPlantLevels = $false
+
+$cfg.LootFilter.Enabled = $false           # filtr lootu nic nie robi bez world ESP
+$cfg.LootFilter.FilterByMinPrice = $false
+$cfg.LootFilter.FilterTakenLoot = $false
+$cfg.LootFilter.HideEmpty = $false
+$cfg.LootFilter.HighValuePulse = $false
+$cfg.LootFilter.ShowOnMap = $false
+$cfg.LootFilter.ShowOnMinimap = $false
+
+$cfg.Skin.Enabled = $false
+$cfg.Overlay.BattleMode = $false
 
 # --- Preflight ---
 if ($cfg.Aim.AimType -eq 1) {
@@ -121,6 +247,19 @@ $c = Get-Content $dst -Raw | ConvertFrom-Json
   $c.Aim.HandJitterAmplitudePx, $c.Aim.ReactionDelayMs, $c.Aim.Fov, $c.Aim.AimBinding, `
   $c.Aim.HeadOverrideBinding, $c.Overlay.PanicBinding, $c.Aim.BoneEscalation, $c.Aim.BoneEscalationWindowMs, `
   $c.Aim.AvoidCover, $c.Aim.CoverPromoteDelayMs
+'Tryb: aim={0} radar={1} bush={2} webradar={3} | playerEsp={4} worldEsp={5} lootFilter={6} skin={7}' -f `
+  $c.Aim.Enabled, $c.Radar.Enabled, $c.Radar.BushMode, $c.Radar.WebRadarEnabled, `
+  $c.Player.EspEnabled, $c.World.Enabled, $c.LootFilter.Enabled, $c.Skin.Enabled
+
+$leaks = @()
+if ($c.Player.EspEnabled) { $leaks += 'Player.EspEnabled' }
+if ($c.Player.Skeleton -or $c.Player.BoxEsp -or $c.Player.Chams -or $c.Player.Snaplines) { $leaks += 'player esp detale' }
+if ($c.World.Enabled -or $c.World.Loot -or $c.World.Containers) { $leaks += 'world esp' }
+if ($c.LootFilter.Enabled) { $leaks += 'LootFilter.Enabled' }
+if ($c.Skin.Enabled) { $leaks += 'Skin.Enabled' }
+if (-not $c.Aim.Enabled) { $leaks += 'Aim wylaczony!' }
+if (-not $c.Radar.Enabled) { $leaks += 'Radar wylaczony!' }
+if ($leaks.Count) { "ROZJAZD: " + ($leaks -join ', ') } else { "SPOJNE: tylko aim + radar" }
 '@.Trim()
 
 $b64 = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($inner))
