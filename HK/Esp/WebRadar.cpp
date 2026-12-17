@@ -1356,6 +1356,22 @@ std::shared_ptr<StateFrame> BuildStateFrame(std::chrono::steady_clock::time_poin
 				for (const auto& we : world->entities) {
 					if (!std::isfinite(we.position.x) || !std::isfinite(we.position.z)) continue;
 
+					// Bush Mode: own layer, always sent so a collecting route stays
+					// visible even with a rarity limit or the filter switched off.
+					if (ConfigInstance.Radar.BushMode && we.kind == RobRunWorld::Kind::CargoBush) {
+						const bool mature = we.label.find("Mature") != std::string::npos;
+						loot.push_back({
+							{ "cat", "bush" },
+							{ "sprite", "cargo" },
+							{ "tier", 2 },
+							{ "alwaysShow", true },
+							{ "color", mature ? "#96ff5a" : "#60c882" },
+							{ "x", we.position.x },
+							{ "z", we.position.z }
+						});
+						continue;
+					}
+
 					if (we.kind == RobRunWorld::Kind::DroppedBag) {
 						loot.push_back({
 							{ "cat", "bag" },

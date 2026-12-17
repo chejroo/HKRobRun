@@ -2,6 +2,10 @@
 
 ## 2026-12-17
 
+### Radar: Bush Mode
+- New `Radar ▸ Bush Mode`: growable bushes get their own layer on the 2D radar, the desktop full map and the web radar, with a dedicated green, a `Mature Bush` tag plus ring for ready plants and a separate `Harvest Bag` label for dropped harvests. The layer ignores the container/loot toggles, the loot filter and the rarity sliders so a collecting route stays readable.
+- `ClassifyCargo` was dead code, so every cargo object stayed `Kind::Cargo`. It is applied again on both cargo paths (world drops and static cargo) and now matches the lowercase item ids case-insensitively; bushes, crystals, drugs, cash, exchange, boxes and goods finally reach their own kind, colour and toggle. The six bush catalogue rows moved to `Kind::CargoBush`.
+
 ### Aim: cover-aware bone promotion
 - New `Aim ▸ Avoid Cover` toggle (fixed-bone modes, off by default): an occluded target bone switches to the exposed anchor nearest the crosshair instead of shooting the bodywork, and returns as soon as it clears. Promotion is hysteretic (`Cover Promote Delay`, default 120 ms) and only when the BVH is active; the aim HUD prints the chosen bone and reason.
 - New `RobRunReader::IsShotOccluded`: the same occlusion query traced from a lowered weapon line (0.22 m down, 0.35 m along the view) instead of the eye. A bone counts as shootable only when both rays are clear — the eye ray used to fly over a car door while the bullet bit the metal.

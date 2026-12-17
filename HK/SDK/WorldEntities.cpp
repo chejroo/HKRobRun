@@ -149,23 +149,29 @@ void State::StabilizeDespawnTimers(const State& previous)
     }
 }
 
+// Cargo labels are raw item ids ("bush_mature_1", "cargo_hard_crystal_2"), so
+// the match is case-insensitive. Keep the needles specific: "box" would
+// otherwise catch unrelated ids.
 Kind ClassifyCargo(const std::string& name)
 {
-    if (name.find("Bush") != std::string::npos || name.find("Datura") != std::string::npos)
+    std::string low = name;
+    for (char& c : low)
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (low.find("bush") != std::string::npos || low.find("datura") != std::string::npos)
         return Kind::CargoBush;
-    if (name.find("Crystal") != std::string::npos)
+    if (low.find("crystal") != std::string::npos)
         return Kind::CargoCrystal;
-    if (name.find("Drug") != std::string::npos || name.find("Reagent") != std::string::npos)
+    if (low.find("drug") != std::string::npos || low.find("reagent") != std::string::npos)
         return Kind::CargoDrug;
-    if (name.find("Cash") != std::string::npos || name.find("Gold") != std::string::npos)
+    if (low.find("cash") != std::string::npos || low.find("gold") != std::string::npos)
         return Kind::CargoCash;
-    if (name.find("Exchange") != std::string::npos)
+    if (low.find("exchange") != std::string::npos)
         return Kind::CargoExchange;
-    if (name.find("Box") != std::string::npos || name.find("Case") != std::string::npos ||
-        name.find("Military") != std::string::npos)
+    if (low.find("box") != std::string::npos || low.find("case") != std::string::npos ||
+        low.find("military") != std::string::npos)
         return Kind::CargoBox;
-    if (name.find("Electronics") != std::string::npos || name.find("Food") != std::string::npos ||
-        name.find("Material") != std::string::npos || name.find("Medical") != std::string::npos)
+    if (low.find("electronic") != std::string::npos || low.find("food") != std::string::npos ||
+        low.find("material") != std::string::npos || low.find("medical") != std::string::npos)
         return Kind::CargoGoods;
     return Kind::Cargo;
 }
@@ -1376,6 +1382,10 @@ void AddCargoDrops(std::uintptr_t world, std::uintptr_t battle, std::uintptr_t b
             auto label = ReadIdentifiedId(description);
             if (!label.empty()) entity.label = std::move(label);
             ReadCargoValueAndRarity(description, entity);
+            // Revive the by-name split (bush / crystal / drug / cash / ...) so the
+            // per-kind colours, toggles and the radar Bush Mode have a category to
+            // work with instead of one flat "Cargo".
+            entity.kind = ClassifyCargo(entity.label);
         } else {
             const auto cargo = RobRunMemory::ReadPtr(server + rr::VehicleLootModel::HasCargo);
             bool hasCargo = false;
@@ -2348,6 +2358,7 @@ bool Read(std::uintptr_t battleModel, std::uintptr_t battleEntities, State& out,
                     }
                 }
                 entity.label = LooksLikeId(id) ? id : KindName(Kind::Cargo);
+                entity.kind = ClassifyCargo(entity.label);
 
                 ReadCargoValueAndRarity(typeDesc, entity);
 

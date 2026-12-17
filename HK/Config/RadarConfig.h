@@ -22,6 +22,11 @@ public:
 	bool ShowContainers = true;
 	bool ShowDroppedBags = true;
 	bool ShowValuables = true;
+	// Bush Mode: growable / harvestable bushes get their own radar layer - a
+	// dedicated colour, a "Mature Bush" tag for ready plants and a draw path
+	// that ignores the container/loot toggles and the per-item filter, so a
+	// collecting run can plan a route over them.
+	bool BushMode = false;
 	int MinLootValue = 0;
 	bool ShowLootNames = true;
 	bool ShowFilteredLootNames = true;

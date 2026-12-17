@@ -1095,6 +1095,7 @@ json SerializeRadar(const RadarConfig& c)
 	s[LIT("ShowContainers")] = c.ShowContainers;
 	s[LIT("ShowDroppedBags")] = c.ShowDroppedBags;
 	s[LIT("ShowValuables")] = c.ShowValuables;
+	s[LIT("BushMode")] = c.BushMode;
 	s[LIT("MinLootValue")] = c.MinLootValue;
 	s[LIT("ShowLootNames")] = c.ShowLootNames;
 	s[LIT("ShowFilteredLootNames")] = c.ShowFilteredLootNames;
@@ -1154,6 +1155,7 @@ void DeserializeRadar(RadarConfig& c, const json& j)
 	c.ShowContainers = s.value(LIT("ShowContainers"), true);
 	c.ShowDroppedBags = s.value(LIT("ShowDroppedBags"), true);
 	c.ShowValuables = s.value(LIT("ShowValuables"), true);
+	c.BushMode = s.value(LIT("BushMode"), c.BushMode);
 	c.ShowLootNames = s.value(LIT("ShowLootNames"), true);
 	c.ShowFilteredLootNames = s.value(LIT("ShowFilteredLootNames"), true);
 	c.ShowPlayerNames = s.value(LIT("ShowPlayerNames"), true);

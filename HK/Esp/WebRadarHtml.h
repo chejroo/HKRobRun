@@ -2403,7 +2403,7 @@ inline const std::string& GetWebRadarHtml()
     const wantCargo = chkCargo.checked;
     const cashLabels = [];
     const halfLoot = 9.5 * sc;
-    if ((wantBags || wantLoot || wantCargo) && state.loot && state.loot.length > 0) {
+    if (state.loot && state.loot.length > 0) {
       const minLootTier = parseInt(selMinRarity.value, 10) + 1;
       const minCargoTier = parseInt(selCargoRarity.value, 10) + 1;
       const halfBag = 10.5 * sc;
@@ -2415,6 +2415,9 @@ inline const std::string& GetWebRadarHtml()
         } else if (it.cat === "cargo") {
           if (!wantCargo) continue;
           if ((it.tier || 1) < minCargoTier) continue;
+        } else if (it.cat === "bush") {
+          // Bush Mode layer: own colour and always drawn, independent of the
+          // loot/cargo toggles and of the rarity sliders.
         } else {
           if (!wantLoot) continue;
           if (!it.alwaysShow && (it.tier || 1) < minLootTier) continue;

@@ -437,6 +437,29 @@ static bool EvaluateLootEntity(const RobRunWorld::Entity& ent, const Vector3& lo
 {
 	const auto& lf = ConfigInstance.LootFilter;
 
+	// Bush Mode: growable bushes are their own layer. It must win over the
+	// container/loot toggles *and* over the per-item filter, otherwise a
+	// collecting route drowns in containers or disappears behind a rarity limit.
+	// A "Mature" label means the plant is ready to harvest and gets the ring.
+	if (ent.kind == RobRunWorld::Kind::CargoBush && ConfigInstance.Radar.BushMode) {
+		static constexpr ImU32 kGrowColour = IM_COL32(96, 200, 130, 225);
+		static constexpr ImU32 kMatureColour = IM_COL32(150, 255, 90, 245);
+		static constexpr ImU32 kBagColour = IM_COL32(220, 235, 120, 230);
+		// bush_mature_* is ready to harvest, bush_drugs_* is an already dropped
+		// harvest bag, everything else is still growing.
+		const bool mature = ent.label.find("Mature") != std::string::npos;
+		const bool bag = !mature && ent.label.find("drugs") != std::string::npos;
+		out.show = true;
+		out.colour = mature ? kMatureColour : (bag ? kBagColour : kGrowColour);
+		out.dotSize = mature ? 5.5f : 4.5f;
+		out.hasHighValueRing = mature;
+		out.showDot = true;
+		out.category = LootFilter::Category::Cargo;
+		out.textColour = mature ? IM_COL32(200, 255, 150, 245) : IM_COL32(150, 220, 165, 235);
+		out.text = mature ? "Mature Bush" : (bag ? "Harvest Bag" : "Bush");
+		return true;
+	}
+
 	// Vehicles have their own radar toggle when the filter is off; with the
 	// filter on they resolve through the catalogue like any other entity.
 	const bool isVehicle = ent.kind == RobRunWorld::Kind::Car ||
@@ -918,7 +941,15 @@ void Draw()
 					ent.kind == RobRunWorld::Kind::Helicopter ||
 					ent.kind == RobRunWorld::Kind::Vehicle;
 
-				if (ConfigInstance.LootFilter.Enabled) {
+				if (ConfigInstance.Radar.BushMode && ent.kind == RobRunWorld::Kind::CargoBush) {
+					// Bush Mode bypasses the minimap's loot-filter switch.
+					LootRenderInfo bushInfo;
+					if (EvaluateLootEntity(ent, localPos, haveLocal, false, bushInfo)) {
+						show = true;
+						dotCol = bushInfo.colour;
+						dotSize = bushInfo.dotSize;
+					}
+				} else if (ConfigInstance.LootFilter.Enabled) {
 					// One switchboard: vehicles resolve through the catalogue too.
 					if (ConfigInstance.LootFilter.ShowOnMinimap) {
 						LootRenderInfo lootInfo;
@@ -950,6 +981,8 @@ void Draw()
 				if (ddx * ddx + ddy * ddy > (side * 0.5f) * (side * 0.5f)) continue;
 
 				dl->AddCircleFilled(pos, dotSize, dotCol);
+				// Mature bushes carry the high-value ring from EvaluateLootEntity.
+				if (dotSize >= 5.f) dl->AddCircle(pos, dotSize + 2.5f, dotCol, 0, 1.5f);
 			}
 		}
 
@@ -1276,8 +1309,12 @@ void DrawFullMap()
 				continue;
 			}
 
+			// Bush Mode owns its own layer on the full map as well: it ignores
+			// both the loot-filter switch and the container toggles.
+			const bool bushMode = ConfigInstance.Radar.BushMode &&
+				ent.kind == RobRunWorld::Kind::CargoBush;
 			LootRenderInfo lootInfo;
-			if ((!ConfigInstance.LootFilter.Enabled || ConfigInstance.LootFilter.ShowOnMap) &&
+			if ((bushMode || !ConfigInstance.LootFilter.Enabled || ConfigInstance.LootFilter.ShowOnMap) &&
 				EvaluateLootEntity(ent, localPos, haveLocal, cfg.ShowFilteredLootNames, lootInfo)) {
 				ImVec2 sp = worldToScreen(ent.position.x, ent.position.z);
 				if (sp.x < clipMin.x - 8.f || sp.x > clipMax.x + 8.f ||
@@ -1312,7 +1349,7 @@ void DrawFullMap()
 				}
 
 				const bool showLabel = !lootInfo.text.empty() &&
-					(ConfigInstance.LootFilter.Enabled || cfg.ShowLootNames);
+					(bushMode || ConfigInstance.LootFilter.Enabled || cfg.ShowLootNames);
 
 				if (showLabel) {
 					ImVec2 ts = ImGui::CalcTextSize(lootInfo.text.c_str());

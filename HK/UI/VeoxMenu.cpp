@@ -3465,6 +3465,9 @@ void DrawRadar2DWeb()
 		ToggleRow("Show Players", &ConfigInstance.Radar.ShowPlayers);
 		ToggleRow("Show Vehicles", &ConfigInstance.Radar.ShowVehicles);
 		ToggleRow("Show Loot", &ConfigInstance.Radar.ShowLoot);
+		ToggleRow("Bush Mode", &ConfigInstance.Radar.BushMode);
+		if (ConfigInstance.Radar.BushMode)
+			Note("Draws every growable bush on the radar and the full map (mature ones ringed) regardless of the loot toggles or the filter.");
 		ToggleRow("Rotate With Camera", &ConfigInstance.Radar.RotateWithCamera);
 		ToggleRow("Full Map Window", &ConfigInstance.Radar.PopoutWindow);
 
