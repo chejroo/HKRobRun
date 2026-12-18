@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-18
+
+### Aim: ABCurves as the profile default
+- The `soloaim` profile (and the active `default`) now uses `SmoothAlgorithm=ABCurves` with the `ABCurves Packet Renderer` on (1 kHz HID bursts), `ABCurves Scale` 1.0, `Curve Speed` 1.1 and a random seed per target — the author's guide configuration, which produces natural mouse motion instead of a plain interpolation.
+- The profile script warns when `abcurves_continuous.bin` is missing next to the application, since the planner then silently falls back to Bezier.
+- `tools/remote-config-soloaim.ps1` ships its payload as a temp file over `scp`; the profile outgrew the command-line limit for `-EncodedCommand`.
+
 ## 2026-12-17
 
 ### Radar: Bush Mode

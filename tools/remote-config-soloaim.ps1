@@ -34,12 +34,12 @@ Set-CfgKey $cfg.Aim 'CoverPromoteDelayMs' 120
 $cfg.Aim.BoneSwitchDelay = 250             # nieaktywne dla Bone 2/5; dziala przy Nearest/Auto
 $cfg.Aim.TargetPriority = 0                # Crosshair FOV
 $cfg.Aim.Smoothness = 12                   # response ~28 ms; 18 gubilo bliskie walki
-$cfg.Aim.SmoothAlgorithm = 0               # EMA: najkrotsza droga, bez bocznego luku
-$cfg.Aim.BezierBend = 0.35
-$cfg.Aim.BezierSpeed = 1.0
-$cfg.Aim.ABCurvesRenderer = $true          # 1 kHz tekstura pakietow (Makcu wyrabia)
-$cfg.Aim.ABCurvesScale = 1.0               # dziala tylko przy SmoothAlgorithm=3
-$cfg.Aim.ABCurvesSeed = 0                  # 0 = losowy seed na cel
+$cfg.Aim.SmoothAlgorithm = 3               # ABCurves: krzywa z generatora + 1 kHz pakiety HID
+$cfg.Aim.BezierBend = 0.35                 # nieuzywane przy ABCurves (tylko Linear/Bezier)
+$cfg.Aim.BezierSpeed = 1.1                 # "Curve Speed": 1.0 = 1:1, 1.3 = zwawiej, 0.25 = slodko
+$cfg.Aim.ABCurvesRenderer = $true          # 1 kHz renderer pakietow; bez niego krzywa traci mikropauzy
+$cfg.Aim.ABCurvesScale = 1.0               # "ABCurves Scale" 0.25-4.0: 1.0 na start, wyzej gdy flick za maly
+$cfg.Aim.ABCurvesSeed = 0                  # 0 = losowy seed na cel (ta sama krzywa nie wraca)
 $cfg.Aim.HardwareGain = 1.2                # kompensacja niskiej czulosci; 1.0-1.3 bezpieczne
 $cfg.Aim.Fov = 24                          # ciasny stozek; @1080p/vfov60 to ~199 px promienia
 $cfg.Aim.DynamicFov = $false
@@ -226,6 +226,15 @@ $cfg.Skin.Enabled = $false
 $cfg.Overlay.BattleMode = $false
 
 # --- Preflight ---
+if ($cfg.Aim.SmoothAlgorithm -eq 3) {
+  $abcCandidates = @(
+    (Join-Path $env:USERPROFILE 'OneDrive\Pulpit\HK\abcurves_continuous.bin'),
+    (Join-Path (Get-Location).Path 'abcurves_continuous.bin')
+  )
+  if (-not ($abcCandidates | Where-Object { Test-Path $_ })) {
+    "UWAGA: SmoothAlgorithm=3, a nie widze abcurves_continuous.bin obok aplikacji - planner zejdzie na Bezier"
+  }
+}
 if ($cfg.Aim.AimType -eq 1) {
   if (-not $cfg.Aim.DeviceIndex) { "UWAGA: AimType=1 a DeviceIndex=0 - aim nic nie zrobi" }
   elseif (-not $cfg.Aim.ComPort -and -not $cfg.Aim.IpAddr) { "UWAGA: brak ComPort/IpAddr - urzadzenie nie wstanie" }
@@ -242,11 +251,12 @@ if (-not (Test-Path $dst)) { "BRAK po zapisie: $dst"; exit 1 }
 # --- Weryfikacja prawdziwych kluczy ---
 $c = Get-Content $dst -Raw | ConvertFrom-Json
 "OK: $dst ($((Get-Item $dst).Length) bytes, backup: soloaim.json.bak)"
-'AimType={0} Bone={1} Fallback={2} Pred={3} Jitter={4} Amp={5} React={6} Fov={7} Key=0x{8:X} Head=0x{9:X} Panic=0x{10:X} Esc={11}/{12}ms Cover={13}/{14}ms' -f `
+'AimType={0} Bone={1} Fallback={2} Pred={3} Jitter={4} Amp={5} React={6} Fov={7} Key=0x{8:X} Head=0x{9:X} Panic=0x{10:X} Esc={11}/{12}ms Cover={13}/{14}ms Smooth={15} ABC={16}x{17}/seed{18} renderer={19}' -f `
   $c.Aim.AimType, $c.Aim.TargetBone, $c.Aim.DynamicBoneFallback, $c.Aim.Prediction, $c.Aim.HandJitter, `
   $c.Aim.HandJitterAmplitudePx, $c.Aim.ReactionDelayMs, $c.Aim.Fov, $c.Aim.AimBinding, `
   $c.Aim.HeadOverrideBinding, $c.Overlay.PanicBinding, $c.Aim.BoneEscalation, $c.Aim.BoneEscalationWindowMs, `
-  $c.Aim.AvoidCover, $c.Aim.CoverPromoteDelayMs
+  $c.Aim.AvoidCover, $c.Aim.CoverPromoteDelayMs, $c.Aim.SmoothAlgorithm, $c.Aim.ABCurvesScale, `
+  $c.Aim.BezierSpeed, $c.Aim.ABCurvesSeed, $c.Aim.ABCurvesRenderer
 'Tryb: aim={0} radar={1} bush={2} webradar={3} | playerEsp={4} worldEsp={5} lootFilter={6} skin={7}' -f `
   $c.Aim.Enabled, $c.Radar.Enabled, $c.Radar.BushMode, $c.Radar.WebRadarEnabled, `
   $c.Player.EspEnabled, $c.World.Enabled, $c.LootFilter.Enabled, $c.Skin.Enabled
@@ -262,5 +272,16 @@ if (-not $c.Radar.Enabled) { $leaks += 'Radar wylaczony!' }
 if ($leaks.Count) { "ROZJAZD: " + ($leaks -join ', ') } else { "SPOJNE: tylko aim + radar" }
 '@.Trim()
 
-$b64 = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($inner))
-ssh -o BatchMode=yes -o ConnectTimeout=10 $RemoteHost "powershell -NoProfile -EncodedCommand $b64"
+$tmpName = 'soloaim-' + [guid]::NewGuid().ToString('n') + '.ps1'
+$tmpLocal = Join-Path $env:TEMP $tmpName
+$remoteUser = ($RemoteHost -split '@')[0]
+$tmpRemote = 'C:/Users/' + $remoteUser + '/AppData/Local/Temp/' + $tmpName
+Set-Content -LiteralPath $tmpLocal -Value $inner -Encoding UTF8
+
+# Plik zamiast -EncodedCommand: payload przekracza limit dlugosci linii polecen.
+scp -o BatchMode=yes -o ConnectTimeout=10 $tmpLocal ($RemoteHost + ':' + $tmpRemote)
+if ($LASTEXITCODE -ne 0) { "scp nieudane ($LASTEXITCODE)"; exit 1 }
+ssh -o BatchMode=yes -o ConnectTimeout=10 $RemoteHost ("powershell -NoProfile -ExecutionPolicy Bypass -File " + $tmpRemote)
+ssh -o BatchMode=yes -o ConnectTimeout=10 $RemoteHost ("cmd /c del /q " + ($tmpRemote -replace '/', '\'))
+Remove-Item -LiteralPath $tmpLocal -Force
+
