@@ -430,6 +430,7 @@ inline constexpr std::uintptr_t Position = 0x10; // V3 + pitch/yaw/roll (radians
 inline constexpr std::uintptr_t X        = 0x10; // new offset set
 inline constexpr std::uintptr_t Y        = 0x14; // new offset set
 inline constexpr std::uintptr_t Z        = 0x18; // new offset set
+inline constexpr std::uintptr_t Pitch    = 0x1C; // new offset set
 inline constexpr std::uintptr_t Yaw      = 0x20; // new offset set
 }
 
@@ -1189,6 +1190,9 @@ namespace TransformModel {
 inline constexpr std::uintptr_t X = 0x10; // scalar position wrapper/float
 inline constexpr std::uintptr_t Y = 0x18;
 inline constexpr std::uintptr_t Z = 0x20;
+inline constexpr std::uintptr_t Rx = 0x28; // rotation wrapper/float
+inline constexpr std::uintptr_t Ry = 0x30;
+inline constexpr std::uintptr_t Rz = 0x38;
 }
 
 namespace StaticLootObjectModel {

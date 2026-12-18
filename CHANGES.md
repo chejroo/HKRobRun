@@ -239,6 +239,15 @@ self-healing, not derivable from the dump.
 
 ## Open items
 
+0. **Web radar IN MENU in-match** — `inMatch` is derived from `local.valid`
+   (`localPosition.IsZero()`), so the local chain is the whole symptom. Two
+   defects fixed: the local look-direction read skipped the
+   `BattleCharacterData` → `<CommonData>` hop, and the character transform read
+   assumed the inline `CharacterTransformModel` layout although `+0x58` is typed
+   `ITransformModel` (a `TransformModel` wrapper instance is possible and is now
+   tried first). Release logging of attach stages and a 2 s `[LocalChain]` probe
+   were added because `DLOG` is compiled out in Release — judge the next session
+   on `hk-diag.log` before touching offsets again.
 1. **Live smoke test on 2026-12-18** — Release builds and the overlay starts,
    initialises and renders a first frame, but the DMA cable was not attached, so
    attach / FOV / ESP depth / bag value still need one session with the game

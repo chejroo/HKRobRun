@@ -1215,3 +1215,22 @@ are unavailable. Hardware Aim remains the device-driven option.
   implemented.
 - VisCheck detects animator/pose staleness, not wall occlusion; see
   "Bone visibility" above.
+
+## Debugging the reader without a live session
+
+- `DLOG` (`HK/SDK/DebugLog.h`) compiles to `((void)0)` outside `_DEBUG`. A
+  Release run therefore says nothing about the reader. Use `VeoxDiag`
+  (`HK/Misc/Diag.h`, writes `hk-diag.log` next to the exe) for anything that has
+  to be provable from a shipped build, and throttle it — the attach loop retries
+  every 3 s.
+- The web radar's IN MENU badge is `!data.local.valid`
+  (`WebRadarHtml.h`), published from `localPosition.IsZero()`. Any dead link in
+  `BattleEntitiesModel+0xD0 → PlayerEntityModel+0x20 → BattleCharacterModel+0x58`
+  reads as "in menu"; the `[LocalChain]` probe line exists for exactly that.
+- `BattleCharacterModel+0x58` is typed `ITransformModel`. Both an inline-float
+  `CharacterTransformModel` and a `TransformModel` with `IPrimitiveData`
+  wrappers per component exist; never assume one shape.
+- `BattleCharacterModel+0x40` is a `BattleCharacterData` composite — always hop
+  through `<CommonData>` (`BattleData::Common`) before touching
+  `CommonModel::*`, otherwise `PublicData`/`PrivateData` is read instead.
+

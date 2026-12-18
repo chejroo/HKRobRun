@@ -125,3 +125,36 @@ class and stays at `0x30`.
 `ItemSplitTooltip*`, `CheatUnlockAllSkinsMessage`. The GUPS obfuscator
 attributes only cover the new assemblies; the class and field names this header
 relies on are still readable.
+
+## Follow-up: web radar reports IN MENU in-match
+
+`WebRadarHtml.h` computes `inMatch` from `data.local.valid` alone, and that flag
+is published from `localPosition.IsZero()` — so everything that breaks the
+local-position read surfaces as "player is in the menu" with an empty location.
+
+Re-verified against the same dump without a live session:
+
+- `BattleEntitiesModel.<Player>` `0xD0` (`PlayerEntityModel`),
+  `PlayerEntityModel.<Id>` `0x10` (base `EntityModel`) and
+  `PlayerEntityModel.<ServerModel>` `0x20` (`BattleCharacterModel`) all match the
+  dump — the hops themselves were never the problem.
+- `BattleCharacterModel.<Transform>` `0x58` is typed **`ITransformModel`, not
+  `CharacterTransformModel`**. Both shapes exist in the dump: the inline-float
+  `CharacterTransformModel` (X `0x10`, Y `0x14`, Z `0x18`, Pitch `0x1C`, Yaw
+  `0x20`, Roll `0x24`) and `TransformModel` with an `IPrimitiveData` wrapper per
+  component (`_x` `0x10`, `_y` `0x18`, `_z` `0x20`, `_rx` `0x28`). The read now
+  tries the wrapper form first and falls back to the inline block, both gated on
+  a finite position.
+- `BattleCharacterModel.<Data>` `0x40` is a `BattleCharacterData` composite
+  (`<CommonData>` `0x20`, `<PrivateData>` `0x28`, `<PublicData>` `0x30`).
+  `ReadCommonState` already dereferences `<CommonData>`; the local look-direction
+  chain did not and read `PublicData` instead. Fixed to go through
+  `BattleData::Common`.
+- `Identified.<Id>` `0x10` confirms `BattleSettingsDescription::Id` (inherited) —
+  the map label path is intact.
+
+Also: `DLOG` is a no-op in Release, so the previous Release smoke left an empty
+`hk-diag.log`. Attach stages (`Memory::Init` failures, `AttachGame` waits) and a
+2 s `[LocalChain]` probe now go through `VeoxDiag`, which is what the next live
+session has to be judged on.
+

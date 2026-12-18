@@ -65,6 +65,13 @@ public:
 	bool LoadRuntime();
 
 	/**
+	 * True once vmm.dll, FTD3XX.dll and leechcore.dll are all mapped. Used by the
+	 * attach loop so a failed attach can report whether the DMA stack is even
+	 * present instead of only "waiting".
+	 */
+	bool RuntimeReady() const;
+
+	/**
 	* brief Initializes the DMA
 	* This is required before any DMA operations can be done.
 	* @param process_name the name of the process

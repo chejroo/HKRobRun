@@ -186,6 +186,17 @@ static bool AttachGame()
 	if (!TargetProcess.Init("ROB RUN.exe"))
 	{
 		SetAttachStatus("Waiting for ROB RUN...");
+		// Retry noise guard: the loop spins every 3 s, but a silent failure used
+		// to leave hk-diag.log completely empty (DLOG is compiled out in
+		// Release), which made an offline card indistinguishable from a reader
+		// bug. One line per 15 s is enough to tell the two apart.
+		static std::uint64_t waitLogTick = 0;
+		const std::uint64_t nowTick = GetTickCount64();
+		if (waitLogTick == 0 || nowTick - waitLogTick >= 15000) {
+			waitLogTick = nowTick;
+			Diag("attach: waiting for process / DMA (Init failed; libraries %s)",
+				TargetProcess.RuntimeReady() ? "loaded" : "NOT loaded");
+		}
 		return false;
 	}
 

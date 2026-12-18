@@ -4937,7 +4937,8 @@ static void UpdateInternal()
                 {
                     std::lock_guard<std::mutex> lk(locationMutex);
                     if (*id != cachedLocationId) {
-                        DLOG("Location: '%s' -> '%s'", cachedLocationId.c_str(), id->c_str());
+                        // Visible in Release too: DLOG is compiled out there.
+                        VeoxDiag("Location: '%s' -> '%s'", cachedLocationId.c_str(), id->c_str());
                         mapChanged = !cachedLocationId.empty() && !id->empty();
                     }
                     cachedLocationId = std::move(*id);
@@ -5008,19 +5009,66 @@ static void UpdateInternal()
         if (cachedLocalCharacter > 0x10000) {
             const std::uintptr_t transform = ReadPtr(
                 cachedLocalCharacter + rr::BattleCharacterModel::CharacterTransformModel);
-            struct LocalTransformBlock {
-                Vector3 position;
-                float pitch;
-                float yaw;
-            } localBlock{};
-            const std::uintptr_t positionAddress =
-                transform + rr::CharacterTransformModel::Position;
-            if ((RobRunMemory::ReadBytesFresh(positionAddress, &localBlock, sizeof(localBlock)) ||
-                 RobRunMemory::ReadBytes(positionAddress, &localBlock, sizeof(localBlock))) &&
-                RobRunMemory::Finite(localBlock.position)) {
-                localPosition = localBlock.position;
-                if (std::isfinite(localBlock.yaw)) localYaw = localBlock.yaw;
-                if (std::isfinite(localBlock.pitch)) localPitch = localBlock.pitch;
+            // The dump types BattleCharacterModel+0x58 as ITransformModel, so the
+            // concrete instance behind it is either
+            //   * CharacterTransformModel - inline floats X/Y/Z + Pitch/Yaw/Roll, or
+            //   * TransformModel          - IPrimitiveData wrapper per component.
+            // Try the wrapper form first (versioned primitive read), then the
+            // inline block. Either way the position must come out finite.
+            Vector3 position{};
+            float pitch = 0.f;
+            float yaw = 0.f;
+            bool haveTransform = false;
+            if (transform > 0x10000) {
+                const std::uintptr_t wrapper =
+                    ReadPtr(transform + rr::CharacterTransformModel::Position);
+                if (wrapper > 0x10000 && Il2Cpp::ReadPrimitiveVector3(wrapper, position) &&
+                    RobRunMemory::Finite(position)) {
+                    float value = 0.f;
+                    if (Il2Cpp::ReadPrimitiveFloat(
+                            ReadPtr(transform + rr::TransformModel::Rx), value) && std::isfinite(value))
+                        pitch = value;
+                    if (Il2Cpp::ReadPrimitiveFloat(
+                            ReadPtr(transform + rr::TransformModel::Ry), value) && std::isfinite(value))
+                        yaw = value;
+                    haveTransform = true;
+                } else {
+                    struct LocalTransformBlock {
+                        Vector3 position;
+                        float pitch;
+                        float yaw;
+                    } localBlock{};
+                    const std::uintptr_t positionAddress =
+                        transform + rr::CharacterTransformModel::Position;
+                    if ((RobRunMemory::ReadBytesFresh(positionAddress, &localBlock, sizeof(localBlock)) ||
+                         RobRunMemory::ReadBytes(positionAddress, &localBlock, sizeof(localBlock))) &&
+                        RobRunMemory::Finite(localBlock.position)) {
+                        position = localBlock.position;
+                        pitch = localBlock.pitch;
+                        yaw = localBlock.yaw;
+                        haveTransform = true;
+                    }
+                }
+            }
+            if (haveTransform) {
+                localPosition = position;
+                if (std::isfinite(yaw)) localYaw = yaw;
+                if (std::isfinite(pitch)) localPitch = pitch;
+            }
+            {
+                // Local-chain probe: the web radar advertises IN MENU purely from
+                // local.valid, so a dead link here has to be visible in hk-diag.log
+                // (DLOG is compiled out in Release).
+                static std::uint64_t localProbeStamp = 0;
+                const std::uint64_t probeNow = GetTickCount64();
+                if (localProbeStamp == 0 || probeNow - localProbeStamp >= 2000) {
+                    localProbeStamp = probeNow;
+                    VeoxDiag("[LocalChain] player=0x%llX id=%d character=0x%llX transform=0x%llX ok=%d pos=(%.1f,%.1f,%.1f)",
+                        (unsigned long long)localPlayer, localEntityId,
+                        (unsigned long long)cachedLocalCharacter,
+                        (unsigned long long)transform, haveTransform ? 1 : 0,
+                        position.x, position.y, position.z);
+                }
             }
 
             {
@@ -5029,9 +5077,13 @@ static void UpdateInternal()
                     localChainStamp = chainNow;
                     const std::uintptr_t dataModel = ReadPtr(
                         cachedLocalCharacter + rr::BattleCharacterModel::Data);
-                    if (dataModel > 0x10000)
+                    // Data is a BattleCharacterData composite: CommonData sits at
+                    // BattleData::Common, the primitive wrappers hang off that.
+                    const std::uintptr_t commonModel = dataModel > 0x10000
+                        ? ReadPtr(dataModel + rr::BattleData::Common) : 0;
+                    if (commonModel > 0x10000)
                         cachedLookDirectionModel = ReadPtr(
-                            dataModel + rr::CommonModel::LookDirection);
+                            commonModel + rr::CommonModel::LookDirection);
                     else
                         cachedLookDirectionModel = 0;
 

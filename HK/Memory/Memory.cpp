@@ -2,6 +2,7 @@
 #include "Memory.h"
 #include "WriteGate.h"
 #include "ConfigInstance.h"
+#include "Misc/Diag.h"
 #include "Misc/Perf.h"
 
 #include <atomic>
@@ -33,6 +34,26 @@ bool Memory::LoadRuntime()
 
 	LOG("Successfully loaded libraries!\n");
 	return true;
+}
+
+bool Memory::RuntimeReady() const
+{
+	return modules.VMM && modules.FTD3XX && modules.LEECHCORE;
+}
+
+namespace
+{
+	// The attach loop retries every 3 s; one diagnostic line per 15 s keeps the
+	// reason visible in hk-diag.log without flooding it.
+	void AttachDiagThrottled(const char* line)
+	{
+		static std::uint64_t lastTick = 0;
+		const std::uint64_t now = GetTickCount64();
+		if (lastTick != 0 && now - lastTick < 15000)
+			return;
+		lastTick = now;
+		VeoxDiag("%s", line);
+	}
 }
 
 Memory::~Memory()
@@ -250,6 +271,7 @@ bool Memory::Init(std::string process_name, bool memMap, bool debug)
 		if (!vmmReady)
 		{
 			LOG("[!] Initialization failed! Is the DMA in use or disconnected?\n");
+			AttachDiagThrottled("attach: DMA open failed (card missing, busy or driver not bound)");
 			return false;
 		}
 		this->vHandle.store(openedHandle, std::memory_order_release);
@@ -291,6 +313,8 @@ bool Memory::Init(std::string process_name, bool memMap, bool debug)
 	if (!foundPid)
 	{
 		LOG("[!] Could not get PID from name!\n");
+		const std::string pidLine = "attach: DMA ok, process " + process_name + " not running";
+		AttachDiagThrottled(pidLine.c_str());
 		return false;
 	}
 	{

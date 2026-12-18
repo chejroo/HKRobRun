@@ -1,5 +1,44 @@
 # Changelog
 
+## 2026-12-18 (radar "IN MENU" fix)
+
+### Local-player chain and reachability of the failure
+The web radar's IN MENU badge is driven purely by `local.valid`, which depends on
+the local-position read, so a dead link there reads as "player is in the menu".
+Two real defects were found and fixed without a live session:
+
+- **`CommonModel` was read one hop too shallow.** `BattleCharacterModel::Data`
+  is a `BattleCharacterData` *composite*: the character data hangs off
+  `BattleData::Common` (`+0x20`), and only that `BattleCharacterCommonData`
+  carries the `Role`/`Position`/`LookDirection`/`IsFiring`/… `IPrimitiveData`
+  wrappers. The local chain read `Data + CommonModel::LookDirection`, i.e. the
+  `PublicData` field, so the local look direction (and the aim yaw derived from
+  it) was fed a `BattleCharacterPublicData` object.
+- **`BattleCharacterModel::Transform` (`+0x58`) is typed `ITransformModel`**, so
+  the instance can be either the inline-float `CharacterTransformModel`
+  (X `0x10` … Roll `0x24`) or a `TransformModel` with one `IPrimitiveData`
+  wrapper per component (`_x` `0x10`, `_rx` `0x28`, …). The read assumed the
+  inline layout only. It now tries the wrapper form through the versioned
+  primitive read first and falls back to the inline block, accepting the value
+  only when the position comes out finite. Pitch/yaw are taken from the wrapper
+  (`TransformModel::Rx`/`Ry`) in the wrapper case. Added
+  `CharacterTransformModel::Pitch` and `TransformModel::Rx/Ry/Rz`.
+
+### Diagnostics that survive Release
+`DLOG` compiles to `((void)0)` outside `_DEBUG`, so a Release run of the overlay
+wrote an almost empty `hk-diag.log` — an offline card was indistinguishable from
+a reader bug. Now logged through `VeoxDiag` (throttled):
+
+- `attach: DMA open failed (card missing, busy or driver not bound)` vs
+  `attach: DMA ok, process <name> not running` vs
+  `attach: waiting for process / DMA (Init failed; libraries <state>)` — one line
+  per 15 s, so the attach stage is provable from the log.
+- `[LocalChain] player=… id=… character=… transform=… ok=… pos=(…)` every 2 s:
+  shows exactly which link of the local chain is dead.
+- `Location: '<old>' -> '<new>'` now uses `VeoxDiag` as well.
+- New `Memory::RuntimeReady()` reports whether `vmm.dll` / `leechcore.dll` /
+  `FTD3XX.dll` are mapped.
+
 ## 2026-12-18 (dump-verified revision)
 
 ### Offsets now derived from a HyperSDK dump, not from the forum report
