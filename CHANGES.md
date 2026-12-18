@@ -223,15 +223,37 @@ longer trips on build identity.
 
 Notes: `docs/issues/2026-12-18-patch-offsets.md`; changelog: `CHANGELOG.md`.
 
+## TASK 4 — offsets-20261218-dump (supersedes the report pass)
+
+Report values replaced by dump values. New `tools/sdk/` pair: `fetch_dump.py`
+gates the HyperSDK upload on the pinned sha256 / PE stamp / metadata version and
+caches it gitignored, `check_offsets.py` diffs header against dump and is at
+`GONE=0 MOVED=0` on both scopes. `GlobalModel` corrected to `0x30`,
+`RealmInfoModel` to `0x258`, `DisposeModels` to `0x30`, the CM2 prev-camera slot
+dropped. `WorldEntitiesModel` re-derived in full because the patch re-declared
+it (size `0x8F0`) instead of shifting it, and the entire TypeInfo table is now
+dump-pinned. Roughly 130 patch renames are mapped through an explicit alias
+table, kept-only native layout is listed in `KEPT` and annotated in the header.
+`ClassTable::Slot`, `ClassIndex` and `AccessorRva` stay declared-stale: advisory,
+self-healing, not derivable from the dump.
+
 ## Open items
 
-1. **Measured build fingerprints** — done for **2026-12-18** (GameAssembly
+1. **Live smoke test on 2026-12-18** — Release builds and the overlay starts,
+   initialises and renders a first frame, but the DMA cable was not attached, so
+   attach / FOV / ESP depth / bag value still need one session with the game
+   running (`hk-diag.log`).
+2. **`ClassTable::Slot` / `AccessorRva` / `ClassIndex`** — still stale and
+   marked so; an AOB scan re-derives the slot at runtime, the accessor block is
+   advisory, and a wrong TypeDef index fails the name check.
+3. **Measured build fingerprints** — done for **2026-12-18** (GameAssembly
    `0x6B25229D` / `0x081F1000` / SHA-256 `4d66edc6…25f910`, UnityPlayer
-   unchanged); `kPe*`/`k*Sha256` in `RobRunSDK.h` are filled. Re-run
-   `tools/fingerprint/read_build_fingerprint.ps1` on every game patch.
-2. **abcurves generator** — if the original curve generator surfaces, rebuild
+   unchanged); `kPe*`/`k*Sha256` in `RobRunSDK.h` are filled and now also gate
+   the dump fetch. Re-run `tools/fingerprint/read_build_fingerprint.ps1` on
+   every game patch.
+4. **abcurves generator** — if the original curve generator surfaces, rebuild
    `tools/abcurves_continuous.bin` with private seeds and refresh its
    manifest entry; until then the shipped curve DB is stock-derived (the
    fixed seed 7741 differentiates runtime behaviour, not the asset bytes).
-3. **v145** — revisit when VS 2026 toolchain installs cleanly; the in-project
+5. **v145** — revisit when VS 2026 toolchain installs cleanly; the in-project
    pin means only two `<PlatformToolset>` lines change.

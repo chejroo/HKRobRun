@@ -26,9 +26,12 @@ pointer, class identity, field offset and finite value before use.
 The 2026-12-18 patch changed `GameAssembly.dll` (Cinemachine 3.1, TypeInfo
 table moved into `0x74xxxxxx`, `Game`/`GameModel` field insertions,
 `RobberInventoryCostModel` cash/items split). `UnityPlayer.dll` is byte-identical
-to the Dec 2 build, so the GOM / reflector RVAs are unchanged. The PE
-fingerprint was measured on 2026-12-18 and matches, so the write gate is armed
-again; the remaining open points are in the issue note.
+to the Dec 2 build, so the GOM / reflector RVAs are unchanged. Every class
+offset and TypeInfo RVA below is now taken from a HyperSDK dump of build
+27506826; `tools/sdk/fetch_dump.py` gates the dump on this exact PE fingerprint
+and sha256, and `tools/sdk/check_offsets.py` must stay at `GONE=0 MOVED=0`
+before a release. `ClassTable::Slot` and the accessor RVAs are the only stale
+slots left, both advisory (see below).
 
 Offsets below are specific to this build. Native pointers, module bases and
 object addresses must be resolved per session.
@@ -769,20 +772,26 @@ Implementation: `RobRunReader::ReadHealth`, `ReadRoleAndVehicle`.
 | `WorldEntitiesModel +0x18` | battleCharacters dictionary |
 | `WorldEntitiesModel +0x20` | containers dictionary |
 | `WorldEntitiesModel +0x30` | securityAlarms dictionary |
-| `WorldEntitiesModel +0x38` | droppedLootBags dictionary |
+| `WorldEntitiesModel +0x38` | droppedLootBags dictionary (`Loots`) |
 | `WorldEntitiesModel +0x40` | vehicleLoots dictionary |
 | `WorldEntitiesModel +0x48` | doors dictionary |
 | `WorldEntitiesModel +0x58` | vehicles dictionary |
 | `WorldEntitiesModel +0x60` | cars dictionary |
 | `WorldEntitiesModel +0x68` | helicopters dictionary |
+| `WorldEntitiesModel +0x90` | metalDetectors dictionary |
 | `WorldEntitiesModel +0x98` | staticLootObjects dictionary |
 | `WorldEntitiesModel +0xA0` | randomLootObjects dictionary |
+| `WorldEntitiesModel +0xA8` | interactEntities dictionary |
 | `WorldEntitiesModel +0xB0` | lootNodes dictionary |
+| `WorldEntitiesModel +0xB8` | securityPanels dictionary |
 | `WorldEntitiesModel +0xC0` | vehicleTrunks dictionary |
 | `WorldEntitiesModel +0xC8` | cargos dictionary |
-| `WorldEntitiesModel +0xD8` | collectionTables dictionary |
+| `WorldEntitiesModel +0xD8` | collections dictionary (`CollectionTables`) |
+| `WorldEntitiesModel +0xE0` | cargoOpenWorkbenches dictionary |
+| `WorldEntitiesModel +0xF0` | cargoExchangeWorkbenches dictionary |
+| `WorldEntitiesModel +0x100` | buildingCargos dictionary |
 | `WorldEntitiesModel +0x110` | safeDoors dictionary |
-| `WorldEntitiesModel +0x128` | storageBoxes dictionary |
+| `WorldEntitiesModel +0x128` | storages / storageBoxes dictionary |
 | `WorldEntitiesModel +0x140` | plotContainers dictionary |
 | `WorldEntitiesModel +0x148` | shelvings dictionary |
 | `WorldEntitiesModel +0x158` | moneyWorkbenches dictionary |
@@ -793,8 +802,19 @@ Implementation: `RobRunReader::ReadHealth`, `ReadRoleAndVehicle`.
 | `WorldEntitiesModel +0x268` | cashLootNodes dictionary |
 | `WorldEntitiesModel +0x270` | pointsOfInterest dictionary |
 | `WorldEntitiesModel +0x290` | firstAidCabinets dictionary |
-| `WorldEntitiesModel +0x2D8` | cryptoWorkbenchesPublic dictionary |
+| `WorldEntitiesModel +0x2C0` | cargoProductionWorkbenches dictionary |
+| `WorldEntitiesModel +0x2D0` | cargoChargeWorkbenches dictionary |
+| `WorldEntitiesModel +0x2D8` | cryptoWorkbenchPublicModels dictionary |
+| `WorldEntitiesModel +0x2E8` | architectTables dictionary |
 | `WorldEntitiesModel +0x2F0` | plotLoots dictionary |
+| `WorldEntitiesModel +0x3F0` | cargoSellers dictionary |
+| `WorldEntitiesModel +0x460` | barterTraders dictionary |
+| `WorldEntitiesModel +0x468` | characterLaunderers dictionary |
+| `WorldEntitiesModel +0x470` | cashWithdrawal dictionary |
+| `WorldEntitiesModel +0x478` | bankManagers dictionary |
+| `WorldEntitiesModel +0x488` | rouletteModels dictionary |
+| `WorldEntitiesModel +0x7C0` | locationSecurityAlarms dictionary |
+| `WorldEntitiesModel +0x370` | securityAlarmBuildings dictionary |
 
 Each collection is resolved directly first, then through the common `+0x10`
 and `+0x18` reference-wrapper slots. Root validation is a cheap header/capacity
@@ -803,16 +823,14 @@ containers, loots, vehicles, cars, safes, loot nodes, cash nodes, settlement
 cash or points of interest, so an empty early-match scene does not look like a
 bad pointer.
 
-Additional dictionaries exist at `+0x10` through `+0x8D0`; the commonly used
+Additional dictionaries exist at `+0x10` through `+0x8E8`; the commonly used
 ones are exposed in `rr::WorldEntitiesModel`.
 
-2026-12-18 added `_plotKinematicObjectsControllerIds` / `Keys` and pushed the
-dictionaries after them by `+0x10`; the report pins `SecurityAlarmBuildings`
-`0x7F8` (was `0x7E8`) and `RouletteModels` `0x488` (was `0x478`). The report
-numbering and the table above do not line up (`_barterTraders` is `0x460`
-there, `BarterTraders` is `0x8A8` here), so the consumed entries above were
-left untouched and the tail still needs a fresh dump - see
-[the issue note](issues/2026-12-18-patch-offsets.md).
+2026-12-18: `WorldEntitiesModel` was not shifted, it was re-declared in
+declaration order (size `0x8F0`), so the old `0x4xx` block no longer maps. The
+whole namespace was re-derived from the dump; the table above is the dump
+layout, proxies keep the old names. `SecurityAlarmBuildings` is `0x370` and
+`RouletteModels` `0x488`.
 
 | Address / field | Value |
 | --- | --- |
@@ -833,15 +851,15 @@ New dump collections used by the ESP:
 
 | Model | Description / transform | Position |
 | --- | --- | --- |
-| `LootNodeModel` | description `+0x10` | description `+0x38` |
-| `SafeDoorModel` | description `+0x28` | description `+0x14` |
-| `StorageBoxModel` | description `+0x20` | description `+0x34` |
-| `ShelvingModel` | description `+0x18` | description `+0x20` |
-| `CollectionTableModel` | description `+0x10` | description `+0x20` |
-| `PlotContainerModel` | description `+0x10` | description `+0x50` |
-| `CashLootNodeModel` | description `+0x18` | description `+0x24` |
-| `SettlementCashModel` | description `+0x18` | description `+0x1C` |
-| `MoneyWorkbenchModel` | description `+0x20` | description `+0x20` |
+| `LootNodeModel` | description `+0x10` | steps model `+0x18` |
+| `SafeDoorModel` | description `+0x28` | unlock wait `+0x20` |
+| `StorageBoxModel` | description `+0x20` | initialize `+0x28` |
+| `ShelvingModel` | description `+0x18` | cargo inventory `+0x20` |
+| `CollectionTableModel` | description `+0x10` | initialize `+0x20` |
+| `PlotContainerModel` | description `+0x10` | interact-ignore `+0x50` |
+| `CashLootNodeModel` | cash data `+0x10` | description `+0x18` |
+| `SettlementCashModel` | data `+0x10` | description `+0x18` |
+| `MoneyWorkbenchModel` | data `+0x10` | description `+0x20` |
 | `PointOfInterestModel` | description `+0x38` | description `+0x30` |
 | `DroppedBagModel` | transform `+0x20` | interact position `+0x28` |
 | `VehicleLootModel` | transform `+0x20` | interact position `+0x28` |
@@ -1005,25 +1023,24 @@ index simply fails the name check.
 
 ## TypeInfo pointer RVAs
 
-`GameAssembly.dll + RVA` points to the `Il2CppClass*` slot. The table below is
-the 2026-12-10 state; the 2026-12-18 patch moved every entry into the
-`0x74xxxxxx` band and only `GameModel` and `WorldEntitiesModel` are re-pinned:
+`GameAssembly.dll + RVA` points to the `Il2CppClass*` slot. The whole table was
+re-derived from the 27506826 dump (upload `mxt3atnz-463396`):
 
 | Type | RVA |
 | --- | --- |
-| `Game.Game` | `0x81D4608` (STALE) |
-| `Game.Battle.BattleModel` | `0x8265610` (STALE) |
-| `Game.Battle.BattleEntitiesUpdater` | `0x8261D30` (STALE) |
-| `Cinemachine.CinemachineCore` | `0x81F00C8` (STALE) |
-| `BattleCameraModel` | `0x823B900` (STALE) |
-| `WorldEntitiesModel` | `0x74D4688` (2026-12-18) |
-| `BattleCharacterModel` | `0x823F6B0` (STALE) |
-| `GameModel` | `0x74B1C68` (2026-12-18) |
-| `GameModels` | `0x81B95E8` (STALE) |
+| `Game.Game` | `0x74B0D90` |
+| `Game.Battle.BattleModel` | `0x745E278` |
+| `Game.Battle.BattleEntitiesUpdater` | `0x745AFA0` |
+| `Cinemachine.CinemachineCore` | `0x74EBFF0` |
+| `BattleCameraModel` | `0x74522E0` |
+| `WorldEntitiesModel` | `0x74D4688` |
+| `BattleCharacterModel` | `0x7455A90` |
+| `GameModel` | `0x74B1C68` |
+| `GameModels` | `0x74B1DE8` |
 
-A stale slot resolves to a non-class pointer; every consumer validates the
-resulting class name and drops to `FindClassByName` / the AOB class-table scan,
-so the degradation is a slower attach, not a mis-read.
+A slot only resolves to the right class on the dump's own binary; every consumer
+still validates the resulting class name and drops to `FindClassByName` / the
+AOB class-table scan, so a shifted slot costs a slower attach, not a mis-read.
 
 Dump7 did not change the house owner field layout from Dump5: `PlotData`
 owner ID is `+0x28`; `PlotSlotModel._commonPartData` is `+0x30`; and
@@ -1054,6 +1071,12 @@ owner ID is `+0x28`; `PlotSlotModel._commonPartData` is `+0x30`; and
 `Il2Cpp::VerifyAccessors` checks the short accessor prefixes above against the
 live module. Full signature strings for the longer functions are preserved in
 the source reference.
+
+**STALE since 2026-12-18.** The accessor RVAs and their bytes come from
+27148287 and were not re-derived: the dump exposes neither the exported
+`il2cpp_*` API nor its thunks, and `VerifyAccessors` result is advisory (it
+drives no read path), so a stale block cannot break anything. The
+parenthesised bytes also shift with every build.
 
 ---
 

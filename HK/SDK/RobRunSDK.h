@@ -3,28 +3,33 @@
 
 // ============================================================
 // ROB RUN - installed build observed 2026-12-04 (Steam build 27148287),
-// re-pinned 2026-12-18 for the Cinemachine 3.1 patch.
+// re-derived 2026-12-18 from a HyperSDK dump of build 27506826 (Cinemachine 3.1).
 //
 // Canonical memory reference for the supported build. Every offset in this
 // header is tied to the PE fingerprint below. If the game updates, re-verify
-// the fingerprint first and then re-check the affected path.
+// the fingerprint first, then run tools/sdk/fetch_dump.py + check_offsets.py
+// against a dump of the new binary (see tools/sdk/README.md).
 //
 // Sections marked "live" were read successfully from the running build.
 // Sections marked "metadata" are declaration-derived and are only used behind
 // defensive validation (pointer/class/field checks and finite-value checks).
+//
+// Members the dump still lists are pinned to the dump. Members it no longer
+// lists but that stay in the header are either renamed (identical shape, see
+// the alias table in tools/sdk/check_offsets.py) or marked "kept" - mostly
+// native Unity layout the dump does not describe. `check_offsets.py` must
+// report GONE=0 / MOVED=0 before a release.
 // ============================================================
 
 namespace rr {
 
 // Build identification for the 2026-12-18 game patch. That patch moved
 // Cinemachine to 3.1 (CameraState moved into CinemachineBrain+0x90) and shifted
-// the whole IL2CPP TypeInfo table into the 0x74xxxxxx range; only the two
-// TypeInfo entries named in the patch report are re-pinned, every remaining
-// slot below is STALE. PE fingerprints are STALE as well and must be
-// re-measured on the gaming PC with tools/fingerprint/read_build_fingerprint.ps1
-// before the pure-read gate is trusted again (do NOT invent values - see
-// docs/issues/2026-12-18-patch-offsets.md).
-inline constexpr const char* kBuild = "2026-12-18 (post-patch, Cinemachine 3.1, two TypeInfo entries re-pinned, rest STALE, fingerprint measured)";
+// the whole IL2CPP TypeInfo table into the 0x74xxxxxx range. The TypeInfo block
+// below was re-derived from the 27506826 dump; ClassTable::Slot and the
+// AccessorRva block are still stale by design (both are advisory only, every
+// consumer validates by name and falls back to a scan).
+inline constexpr const char* kBuild = "2026-12-18 (post-patch, Cinemachine 3.1, dump-verified, ClassTable/AccessorRva stale)";
 inline constexpr std::uint32_t kPeTimestamp = 0x6B25229Du;         // measured 2026-12-18
 inline constexpr std::uint32_t kPeSizeOfImage = 0x081F1000u;       // measured 2026-12-18
 inline constexpr const char* kGameAssemblySha256 =
@@ -171,11 +176,11 @@ namespace GameModel {
 inline constexpr std::uintptr_t BattleModel = 0x10;
 // 2026-12-18: RegionUserBanModel was inserted at StartGameModel, so every
 // member declared from there down shifted by +0x8.
-inline constexpr std::uintptr_t GlobalModel = 0x38; // was 0x30
+inline constexpr std::uintptr_t GlobalModel = 0x030; // was 0x30
 }
 
 namespace GlobalModel {
-inline constexpr std::uintptr_t RealmInfoModel = 0x260;
+inline constexpr std::uintptr_t RealmInfoModel = 0x258;
 // 2026-12-18: +0x8 for the same insertion.
 inline constexpr std::uintptr_t EosGlobalModel = 0x3A8; // was 0x3A0
 }
@@ -474,6 +479,8 @@ inline constexpr std::uintptr_t IsDead = 0xE0;
 inline constexpr std::uintptr_t VehicleEntityId = 0xF0;
 }
 
+// Kept: the abstract base types below were folded into their users, the offset
+// itself is unchanged and only ever read behind a class check.
 namespace ReferenceData {
 inline constexpr std::uintptr_t Value = 0x18;
 }
@@ -506,15 +513,16 @@ inline constexpr std::uintptr_t IsHandcuffed     = 0x72;
 }
 
 namespace PlayerClient {
-inline constexpr std::uintptr_t InventoryProgressItem   = 0x1A8;
-inline constexpr std::uintptr_t InventoryIntention      = 0x1B0;
-inline constexpr std::uintptr_t CameraModel             = 0x218; // PlayerCameraModel*
-inline constexpr std::uintptr_t AccelerationWeightSpeed = 0x258;
-inline constexpr std::uintptr_t AutoLootAfterBreak      = 0x2A0;
-inline constexpr std::uintptr_t Recoil                  = 0x2A8;
-inline constexpr std::uintptr_t FakeSpread              = 0x2B0;
+inline constexpr std::uintptr_t InventoryProgressItem   = 0x1B8;
+inline constexpr std::uintptr_t InventoryIntention      = 0x1C0;
+inline constexpr std::uintptr_t CameraModel             = 0x228; // PlayerCameraModel*
+inline constexpr std::uintptr_t AccelerationWeightSpeed = 0x268;
+inline constexpr std::uintptr_t AutoLootAfterBreak      = 0x2B0;
+inline constexpr std::uintptr_t Recoil                  = 0x2B8;
+inline constexpr std::uintptr_t FakeSpread              = 0x2C0;
 }
 
+// Kept: native/Unity-side layout, not described by the GameAssembly dump.
 namespace AimAssist {
 inline constexpr std::uintptr_t IsActive   = 0x10;
 inline constexpr std::uintptr_t HasTarget  = 0x12;
@@ -604,14 +612,16 @@ inline constexpr std::uintptr_t LocationNameUpdater = 0x50;
 }
 
 namespace LocationNameUpdater {
-inline constexpr std::uintptr_t View = 0x28;
-inline constexpr std::uintptr_t Showed = 0x70;
+inline constexpr std::uintptr_t View = 0x030;
+inline constexpr std::uintptr_t Showed = 0x078;
 }
 
 namespace LocationNameView {
 inline constexpr std::uintptr_t Name = 0x30; // TextLabel<string>
 }
 
+// Kept: instantiated only as generic TextLabel<T1>/Box<T1>; the dump does not
+// expose the closed generic members.
 namespace TextLabelT {
 inline constexpr std::uintptr_t Argument = 0x18; // ILocalizationArgument<string>
 }
@@ -622,7 +632,7 @@ inline constexpr std::uintptr_t Value = 0x10;
 
 namespace BattleScreenContent {
 inline constexpr std::uintptr_t RevealViewDescriptions      = 0x548; // was 0x540, InventoryRevealViewDescriptions
-inline constexpr std::uintptr_t Scene                       = 0x580; // was 0x578
+inline constexpr std::uintptr_t Scene                       = 0x028; // was 0x578
 }
 
 // StartGameScreenUpdater._battleUpdaters dropped from 0xB8 to 0xA0 (the battle
@@ -659,6 +669,8 @@ inline constexpr std::uintptr_t HeadView  = 0x28;
 inline constexpr std::uintptr_t TorsoView = 0x30;
 }
 
+// Kept: skeleton view sub-objects are plain Unity views; only the container
+// (CharacterAnimationView / CharacterWeaponView) is a dump class.
 namespace HeadView {
 inline constexpr std::uintptr_t Neck  = 0x20;
 inline constexpr std::uintptr_t Head  = 0x28;
@@ -690,6 +702,7 @@ inline constexpr std::uintptr_t BoneSet = 0x50; // Dictionary<string, Transform>
 // ------------------------------------------------------------------
 // Native Unity Transform (live verified)
 // ------------------------------------------------------------------
+// Kept: native Unity Transform layout, verified live, absent from the dump.
 namespace UnityTransform {
 inline constexpr std::uintptr_t native     = 0x10; // managed -> native
 inline constexpr std::uintptr_t hierarchy  = 0x28; // native -> hierarchy
@@ -730,6 +743,10 @@ inline constexpr std::uintptr_t BlockEnd    = 0x60; // new offset set: end of ca
 inline constexpr float DefaultFovDeg        = 60.0f;
 }
 
+// Kept: Cinemachine lives in the Unity package, only the il2cpp types
+// (CinemachineBrain/CinemachineCore) appear in the dump. BrainActiveCameraPrev no
+// longer exists in CM3 - the FOV path now reads BrainCameraState 0x90 and falls
+// through to the lens when the state is invalid.
 namespace Cinemachine {
 // Cinemachine 3.1 (2026-12-18 patch): Brain.m_CameraState moved from 0xB0 to
 // 0x90 and is now an inline CameraState struct as published by the package.
@@ -834,7 +851,7 @@ inline constexpr std::uintptr_t Id          = 0x10; // inherited string Id
 inline constexpr std::uintptr_t Index       = 0x18; // int32
 inline constexpr std::uintptr_t EnumItemIndex = 0x18; // new offset set alias
 inline constexpr std::uintptr_t CellWidth   = 0x24; // int32
-inline constexpr std::uintptr_t CellHeight  = 0x28; // int32
+inline constexpr std::uintptr_t CellHeight  = 0x024; // int32
 inline constexpr std::uintptr_t StackSize   = 0x2C; // int32
 inline constexpr std::uintptr_t Rarity      = 0x30; // inline int32 (metadata)
 inline constexpr std::uintptr_t IsStackable = 0x34; // bool
@@ -884,71 +901,106 @@ inline constexpr std::uintptr_t Occupied = 0x20; // wrapper
 inline constexpr std::uintptr_t EntityId = 0x28; // wrapper
 }
 
-// ------------------------------------------------------------------
-// World entities (metadata)
-// ------------------------------------------------------------------
+// 2026-12-18 dump re-derivation. The class was not merely shifted: every
+// dictionary was re-declared in declaration order (size now 0x8F0), so the old
+// values do not map one-to-one onto the new ones. Names kept from the old block
+// were matched by name, never by offset.
 namespace WorldEntitiesModel {
-inline constexpr std::uintptr_t NotSpawnedBattleCharacters = 0x480;inline constexpr std::uintptr_t BattleCharacters           = 0x488;
-inline constexpr std::uintptr_t Containers                 = 0x490;
-inline constexpr std::uintptr_t AccessEntities             = 0x498;
-inline constexpr std::uintptr_t SecurityAlarms             = 0x5E0;
-inline constexpr std::uintptr_t Loots                      = 0x4A0;
-inline constexpr std::uintptr_t LootsInstance              = 0x038;
-inline constexpr std::uintptr_t VehicleLoots               = 0x4A8;
-inline constexpr std::uintptr_t VehicleLootsInstance       = 0x040;
-inline constexpr std::uintptr_t Doors                      = 0x4B0;
-inline constexpr std::uintptr_t Vehicles                   = 0x4C0;
-inline constexpr std::uintptr_t Cars                       = 0x4C8;
-inline constexpr std::uintptr_t Helicopters                = 0x4D0;
-inline constexpr std::uintptr_t MetalDetectors             = 0x4E8;
-inline constexpr std::uintptr_t StaticLootObjects          = 0x4F0;
-inline constexpr std::uintptr_t RandomLootObjects          = 0x4F8;
-inline constexpr std::uintptr_t LootNodes                  = 0x500;
-inline constexpr std::uintptr_t VehicleTrunks              = 0x510;
-inline constexpr std::uintptr_t Cargos                     = 0x518;
+inline constexpr std::uintptr_t NotSpawnedBattleCharacters = 0x010;
+inline constexpr std::uintptr_t BattleCharacters           = 0x018;
+inline constexpr std::uintptr_t Containers                 = 0x020;
+inline constexpr std::uintptr_t AccessEntities             = 0x028;
+inline constexpr std::uintptr_t SecurityAlarms             = 0x030;
+inline constexpr std::uintptr_t Loots                      = 0x038;
+inline constexpr std::uintptr_t LootsInstance              = 0x038; // alias of Loots
+inline constexpr std::uintptr_t VehicleLoots               = 0x040;
+inline constexpr std::uintptr_t VehicleLootsInstance       = 0x040; // alias
+inline constexpr std::uintptr_t Doors                      = 0x048;
+inline constexpr std::uintptr_t Vehicles                   = 0x058;
+inline constexpr std::uintptr_t Cars                       = 0x060;
+inline constexpr std::uintptr_t Helicopters                = 0x068;
+inline constexpr std::uintptr_t UnlockEntities             = 0x080;
+inline constexpr std::uintptr_t BreachEntities             = 0x088;
+inline constexpr std::uintptr_t MetalDetectors             = 0x090;
+inline constexpr std::uintptr_t StaticLootObjects          = 0x098;
+inline constexpr std::uintptr_t RandomLootObjects          = 0x0A0;
+inline constexpr std::uintptr_t InteractEntities           = 0x0A8;
+inline constexpr std::uintptr_t LootNodes                  = 0x0B0;
+inline constexpr std::uintptr_t SecurityPanels             = 0x0B8;
+inline constexpr std::uintptr_t VehicleTrunks              = 0x0C0;
+inline constexpr std::uintptr_t Cargos                     = 0x0C8;
 inline constexpr std::uintptr_t CargosInstance             = 0x0C8; // plain Dictionary<int, CargoModel>
-inline constexpr std::uintptr_t BuildingCargos             = 0x558; // ReadOnly.Dictionary<int, IBuildingCargoModel> - the one that actually yields cargo
-inline constexpr std::uintptr_t CollectionTables           = 0x528;
-inline constexpr std::uintptr_t SafeDoors                  = 0x5C8;
-inline constexpr std::uintptr_t StorageBoxes               = 0x560;
-inline constexpr std::uintptr_t PlotContainers             = 0x578;
-inline constexpr std::uintptr_t Shelvings                  = 0x580;
-inline constexpr std::uintptr_t MoneyWorkbenches           = 0x530;
-inline constexpr std::uintptr_t Grenades                   = 0x620;
-inline constexpr std::uintptr_t SettlementCash             = 0x650;
-inline constexpr std::uintptr_t FurnitureLoots             = 0x6A0;
-inline constexpr std::uintptr_t BuildingLoots              = 0x6B8;
-inline constexpr std::uintptr_t CashLootNodes              = 0x6E8;
-inline constexpr std::uintptr_t CargoSellers               = 0x858;
-inline constexpr std::uintptr_t BarterTraders              = 0x8A8;
-inline constexpr std::uintptr_t FirstAidCabinetModels      = 0x710;
-inline constexpr std::uintptr_t CryptoWorkbenchesPublic    = 0x758;
-inline constexpr std::uintptr_t PlotLoots                  = 0x770;
-inline constexpr std::uintptr_t LocationSecurityAlarms     = 0x7B0; // direct 0x320
-inline constexpr std::uintptr_t SecurityPanels             = 0x508;
-inline constexpr std::uintptr_t CryptoWorkbenchesRO        = 0x758;
-inline constexpr std::uintptr_t CargoOpenWorkbenches       = 0x538; // direct 0xE0
-inline constexpr std::uintptr_t CargoExchangeWorkbenches   = 0x548; // direct 0xF0
-inline constexpr std::uintptr_t CargoProductionWorkbenches = 0x740; // direct 0x2C0
-inline constexpr std::uintptr_t CargoChargeWorkbenches     = 0x750; // direct 0x2D0
-inline constexpr std::uintptr_t ArchitectTables            = 0x768; // direct 0x2E8
-inline constexpr std::uintptr_t Buyers                     = 0x720;
-inline constexpr std::uintptr_t CharacterLaunderers        = 0x8B0; // direct 0x458
-inline constexpr std::uintptr_t CashWithdrawal             = 0x8B8; // direct 0x460
-inline constexpr std::uintptr_t BankManagers               = 0x8C0; // direct 0x468
-inline constexpr std::uintptr_t InteractEntities           = 0x5B8;
-inline constexpr std::uintptr_t UnlockEntities             = 0x5A0;
-inline constexpr std::uintptr_t BreachEntities             = 0x5A8;
-inline constexpr std::uintptr_t LocationDoors              = 0x690; // direct 0x210
-inline constexpr std::uintptr_t SafeDoorsRO                = 0x5C8;
-inline constexpr std::uintptr_t DefenseBlockPublicModels   = 0x6F8;
-// 2026-12-18 additions. The patch inserted
-// _plotKinematicObjectsControllerIds / Keys and pushed every later dictionary
-// by +0x10. The report names these two entries only; the tail of this
-// namespace (CargoSellers 0x858 and up) was not re-derived for that shift, so
-// treat both blocks as pending a fresh dump (docs/issues/2026-12-18-patch-offsets.md).
-inline constexpr std::uintptr_t RouletteModels            = 0x488;
-inline constexpr std::uintptr_t SecurityAlarmBuildings    = 0x7F8;
+inline constexpr std::uintptr_t CollectionTables           = 0x0D8; // _collections
+inline constexpr std::uintptr_t CargoOpenWorkbenches       = 0x0E0;
+inline constexpr std::uintptr_t CargoExchangeWorkbenches   = 0x0F0;
+inline constexpr std::uintptr_t BuildingCargos             = 0x100; // ReadOnly.Dictionary<int, IBuildingCargoModel> - the one that actually yields cargo
+inline constexpr std::uintptr_t SafeDoors                  = 0x110;
+inline constexpr std::uintptr_t SafeDoorsRO                = 0x110; // alias of SafeDoors
+inline constexpr std::uintptr_t Storages                   = 0x128; // _storages
+inline constexpr std::uintptr_t StorageBoxes               = 0x128; // the storage dictionary
+inline constexpr std::uintptr_t PlotContainers             = 0x140;
+inline constexpr std::uintptr_t Shelvings                  = 0x148;
+inline constexpr std::uintptr_t MoneyWorkbenches           = 0x158;
+inline constexpr std::uintptr_t Buildings                  = 0x190;
+inline constexpr std::uintptr_t Grenades                   = 0x1A0;
+inline constexpr std::uintptr_t CargoInventorySlots        = 0x1A8;
+inline constexpr std::uintptr_t SettlementCash             = 0x1C8;
+inline constexpr std::uintptr_t PlotVehicles               = 0x1D0;
+inline constexpr std::uintptr_t PlotCars                   = 0x1D8;
+inline constexpr std::uintptr_t PlotHelicopters            = 0x1E0;
+inline constexpr std::uintptr_t PlotVehicleTrunks          = 0x1E8;
+inline constexpr std::uintptr_t PlotBuilderSlots           = 0x1F8;
+inline constexpr std::uintptr_t CarGarages                 = 0x200;
+inline constexpr std::uintptr_t HelicopterGarages          = 0x208;
+inline constexpr std::uintptr_t LocationDoors              = 0x210;
+inline constexpr std::uintptr_t BuilderDoors               = 0x218;
+inline constexpr std::uintptr_t FurnitureLoots             = 0x220;
+inline constexpr std::uintptr_t BuildingLoots              = 0x238;
+inline constexpr std::uintptr_t WindowBlindsModel          = 0x250;
+inline constexpr std::uintptr_t CumulativeChargersModel    = 0x258;
+inline constexpr std::uintptr_t LocationEventCargoSpawnPoints = 0x260;
+inline constexpr std::uintptr_t CashLootNodes              = 0x268;
+inline constexpr std::uintptr_t PointsOfInterest           = 0x270;
+inline constexpr std::uintptr_t DefenseBlockPublicModels   = 0x278;
+inline constexpr std::uintptr_t DefenseBlockPrivateModels  = 0x280;
+inline constexpr std::uintptr_t WaterZones                 = 0x288;
+inline constexpr std::uintptr_t FirstAidCabinetModels      = 0x290;
+inline constexpr std::uintptr_t HoldingCells               = 0x298;
+inline constexpr std::uintptr_t Buyers                     = 0x2A0;
+inline constexpr std::uintptr_t CopEquipBoxes              = 0x2B0;
+inline constexpr std::uintptr_t CopRewardBoxes             = 0x2B8;
+inline constexpr std::uintptr_t CargoProductionWorkbenches = 0x2C0;
+inline constexpr std::uintptr_t CargoProductionWorkbenchResultCargoSlots = 0x2C8;
+inline constexpr std::uintptr_t CargoChargeWorkbenches     = 0x2D0;
+inline constexpr std::uintptr_t CryptoWorkbenchesPublic    = 0x2D8;
+inline constexpr std::uintptr_t CryptoWorkbenchesRO        = 0x2D8; // alias
+inline constexpr std::uintptr_t ArchitectTables            = 0x2E8;
+inline constexpr std::uintptr_t PlotLoots                  = 0x2F0;
+inline constexpr std::uintptr_t PersonalRepositories       = 0x790;
+inline constexpr std::uintptr_t PoliceBadgeRepositories    = 0x798;
+inline constexpr std::uintptr_t LootableObjectGroups       = 0x310;
+inline constexpr std::uintptr_t Bots                       = 0x318;
+inline constexpr std::uintptr_t AlarmLocationDescription   = 0x320;
+inline constexpr std::uintptr_t LocationContainers         = 0x328;
+inline constexpr std::uintptr_t BreakableColliderModels    = 0x338;
+inline constexpr std::uintptr_t CargoBuildings             = 0x360;
+inline constexpr std::uintptr_t SecurityAlarmBuildings     = 0x370;
+inline constexpr std::uintptr_t LocationBuildings          = 0x378;
+inline constexpr std::uintptr_t SlotPlotModels             = 0x380;
+inline constexpr std::uintptr_t PlotSlotByEntity           = 0x388;
+inline constexpr std::uintptr_t NpcDescriptions            = 0x3D0;
+inline constexpr std::uintptr_t CargoSellers               = 0x3F0;
+inline constexpr std::uintptr_t PlanningBoardDescriptions  = 0x3F8;
+inline constexpr std::uintptr_t OutbuildingByPlotCar       = 0x400;
+inline constexpr std::uintptr_t ShelvingByCargoInventorySlot = 0x450;
+inline constexpr std::uintptr_t DefenseBlockPublicModelsByEntity = 0x458;
+inline constexpr std::uintptr_t BarterTraders              = 0x460;
+inline constexpr std::uintptr_t CharacterLaunderers        = 0x468;
+inline constexpr std::uintptr_t CashWithdrawal             = 0x470;
+inline constexpr std::uintptr_t BankManagers               = 0x478;
+inline constexpr std::uintptr_t CargoProductionWorkbenchByResultCargoSlot = 0x480;
+inline constexpr std::uintptr_t RouletteModels             = 0x488;
+inline constexpr std::uintptr_t LocationSecurityAlarms     = 0x7C0;
 }
 
 namespace DefenseBlockPublicModel {
@@ -1056,7 +1108,7 @@ inline constexpr std::uintptr_t Description = 0x28; // IPrimitiveData<CarDescrip
 }
 
 namespace CargoChargeWorkbenchesModel {
-inline constexpr std::uintptr_t Models = 0x18; // Dictionary<slot description, CargoChargeWorkbenchModel>
+inline constexpr std::uintptr_t Models = 0x010; // Dictionary<slot description, CargoChargeWorkbenchModel>
 }
 
 namespace CargoChargeWorkbenchModel {
@@ -1096,7 +1148,7 @@ inline constexpr std::uintptr_t Cargo = 0x18; // IPrimitiveModel<CargoDescriptio
 namespace CompoundWallModel {
 inline constexpr std::uintptr_t DescriptionModel        = 0x10;
 inline constexpr std::uintptr_t Doors                   = 0x28; // Dict<slot, BuilderDoorModel>
-inline constexpr std::uintptr_t DefenseBlockPublicModel = 0x58;
+inline constexpr std::uintptr_t DefenseBlockPublicModel = 0x068;
 }
 
 namespace DescriptionModelT {
@@ -1222,20 +1274,20 @@ inline constexpr std::uintptr_t Position = 0x20; // SetMovementModel
 // ------------------------------------------------------------------
 namespace LootNodeModel {
 inline constexpr std::uintptr_t Description         = 0x10;
-inline constexpr std::uintptr_t DescriptionPosition = 0x38;
+inline constexpr std::uintptr_t DescriptionPosition = 0x018;
 }
 
 namespace SafeDoorModel {
 inline constexpr std::uintptr_t _isUnlocked         = 0x10; // IPrimitiveData<bool>
 inline constexpr std::uintptr_t _unlockEndTs        = 0x18; // IPrimitiveData<long>
 inline constexpr std::uintptr_t Description         = 0x28;
-inline constexpr std::uintptr_t DescriptionPosition = 0x14;
+inline constexpr std::uintptr_t DescriptionPosition = 0x020;
 inline constexpr std::uintptr_t ShouldSwitchState   = 0x30; // bool
 }
 
 namespace StorageBoxModel {
 inline constexpr std::uintptr_t DescriptionModel    = 0x20;
-inline constexpr std::uintptr_t DescriptionPosition = 0x34;
+inline constexpr std::uintptr_t DescriptionPosition = 0x028;
 }
 
 namespace ShelvingModel {
@@ -1251,7 +1303,7 @@ namespace CollectionTableModel {
 inline constexpr std::uintptr_t DescriptionModel    = 0x10;
 inline constexpr std::uintptr_t DescValue           = 0x10; // LocationCollectionTableDescription
 inline constexpr std::uintptr_t Position            = 0x20; // Vector3
-inline constexpr std::uintptr_t Orientation         = 0x2C; // Vector3
+inline constexpr std::uintptr_t Orientation         = 0x028; // Vector3
 inline constexpr std::uintptr_t DescriptionPosition = 0x20;
 inline constexpr std::uintptr_t RewardModel         = 0x30;
 }
@@ -1264,8 +1316,8 @@ inline constexpr std::uintptr_t DescriptionPosition = 0x50;
 namespace CashLootNodeModel {
 inline constexpr std::uintptr_t CashAmountData      = 0x10; // CashAmountData -> +0x18 _value
 inline constexpr std::uintptr_t Description         = 0x18; // LocationCashLootNodeDescription
-inline constexpr std::uintptr_t DescriptionPosition = 0x24;
-inline constexpr std::uintptr_t Position            = 0x24;
+inline constexpr std::uintptr_t DescriptionPosition = 0x018;
+inline constexpr std::uintptr_t Position            = 0x010;
 }
 
 namespace SettlementCashModel {
@@ -1290,7 +1342,7 @@ inline constexpr std::uintptr_t Data                = 0x10; // MoneyWorkbenchDat
 inline constexpr std::uintptr_t DescriptionModel    = 0x20; // DescriptionModel<LocationMoneyWorkbenchDescription>
 inline constexpr std::uintptr_t DescValue           = 0x10; // LocationMoneyWorkbenchDescription
 inline constexpr std::uintptr_t Position            = 0x20; // Vector3
-inline constexpr std::uintptr_t Orientation         = 0x2C; // Vector3
+inline constexpr std::uintptr_t Orientation         = 0x028; // Vector3
 inline constexpr std::uintptr_t DescriptionPosition = 0x20;
 }
 
@@ -1419,7 +1471,7 @@ inline constexpr std::uintptr_t IsActive = 0x10; // bool (plain stored field)
 
 namespace CoinsByDataModel {
 inline constexpr std::uintptr_t Data  = 0x10; // IntData (+0x18 i32)
-inline constexpr std::uintptr_t Value = 0x18;
+inline constexpr std::uintptr_t Value = 0x010;
 }
 
 namespace RobberInventoryCostModel {
@@ -1457,7 +1509,7 @@ inline constexpr std::uintptr_t Amount            = 0x18; // IntData (+0x18)
 inline constexpr std::uintptr_t DecreaseDirection = 0x20; // BoolData (+0x18)
 inline constexpr std::uintptr_t Config            = 0x28; // BattleCharacterStaminaConfig
 inline constexpr std::uintptr_t ConfigWaste       = 0x10; // float
-inline constexpr std::uintptr_t ConfigRecovery    = 0x14; // float
+inline constexpr std::uintptr_t ConfigRecovery    = 0x028; // float
 }
 
 namespace BattleCharacterConfig {
@@ -1482,7 +1534,7 @@ inline constexpr std::uintptr_t ReloadEndTs = 0x18; // i64
 }
 
 namespace InventoryIntentionModel {
-inline constexpr std::uintptr_t Now    = 0xA0; // SetNow -> +0x10 i64 _time (ms)
+inline constexpr std::uintptr_t Now    = 0x010; // SetNow -> +0x10 i64 _time (ms)
 inline constexpr std::uintptr_t TimeMs = 0x10;
 }
 
@@ -1518,7 +1570,7 @@ inline constexpr std::uintptr_t RevealContainerModel = 0x18; // IRevealContainer
 
 namespace ScreensUpdater {
 inline constexpr std::uintptr_t ScreensModel  = 0x18;
-inline constexpr std::uintptr_t DisposeModels = 0x20; // Dictionary<IScreenModel, ValueTuple<IUpdater, IDisposable>>
+inline constexpr std::uintptr_t DisposeModels = 0x030; // Dictionary<IScreenModel, ValueTuple<IUpdater, IDisposable>>
 inline constexpr std::uintptr_t EntryStride   = 0x20; // hash(4), next(4), key(8), updater(8), disposable(8)
 inline constexpr std::uintptr_t EntryKey      = 0x08;
 inline constexpr std::uintptr_t EntryUpdater  = 0x10;
@@ -1536,7 +1588,7 @@ inline constexpr std::uintptr_t Updaters    = 0x28; // List<IUpdater>
 namespace LootDialogUpdaters {
 // InventoryContainerDialogUpdater and its external inventory updaters.
 inline constexpr std::uintptr_t Updaters = 0x20; // List<IUpdater>
-inline constexpr std::uintptr_t ContainerBattleModel = 0x38;
+inline constexpr std::uintptr_t ContainerBattleModel = 0x028;
 }
 
 namespace InventoryCellsRevealUpdater {
@@ -1556,9 +1608,9 @@ inline constexpr std::uintptr_t CurrentItem                 = 0x78; // Inventory
 inline constexpr std::uintptr_t State                      = 0x80; // int32: 0=Close, 1=Scan, 2=Preview, 3=Open
 inline constexpr std::uintptr_t ScanDuration               = 0x84; // float
 inline constexpr std::uintptr_t ShineDurationHasValue      = 0x88; // bool (Nullable<float>.hasValue)
-inline constexpr std::uintptr_t ShineDurationValue         = 0x8C; // float (Nullable<float>.value)
+inline constexpr std::uintptr_t ShineDurationValue         = 0x088; // float (Nullable<float>.value)
 inline constexpr std::uintptr_t IconRevealDurationHasValue = 0x90; // bool (Nullable<float>.hasValue)
-inline constexpr std::uintptr_t IconRevealDurationValue    = 0x94; // float (Nullable<float>.value)
+inline constexpr std::uintptr_t IconRevealDurationValue    = 0x090; // float (Nullable<float>.value)
 inline constexpr std::uintptr_t ScanEndTime                = 0x98; // float
 inline constexpr std::uintptr_t ShineEndTime               = 0x9C; // float
 inline constexpr std::uintptr_t IconRevealEndTime          = 0xA0; // float
@@ -1583,11 +1635,11 @@ namespace InventoryRevealViewDescriptions {
 inline constexpr std::uintptr_t List               = 0x18; // List<Pair> _list
 inline constexpr std::uintptr_t TimeToOneCellBorder = 0x58; // float on InventoryRevealViewDescriptions
 inline constexpr std::uintptr_t Stride             = 0x18; // sizeof(Pair): _id(0x0), Rarity(0x8), Description(0x10)
-inline constexpr std::uintptr_t PairDesc           = 0x10; // Pair -> RevealViewDescription*
-inline constexpr std::uintptr_t ShineView          = 0x18; // inline RevealShineFxSettings on RevealViewDescription
-inline constexpr std::uintptr_t ShineDuration      = 0x28; // RevealShineFxSettings.Duration (desc + 0x40)
-inline constexpr std::uintptr_t IconView           = 0x50; // inline IconRevealFxSettings on RevealViewDescription
-inline constexpr std::uintptr_t IconDuration       = 0x18; // IconRevealFxSettings.Duration (desc + 0x68)
+inline constexpr std::uintptr_t PairDesc           = 0x020; // Pair -> RevealViewDescription*
+inline constexpr std::uintptr_t ShineView          = 0x040; // inline RevealShineFxSettings on RevealViewDescription
+inline constexpr std::uintptr_t ShineDuration      = 0x058; // RevealShineFxSettings.Duration (desc + 0x40)
+inline constexpr std::uintptr_t IconView           = 0x048; // inline IconRevealFxSettings on RevealViewDescription
+inline constexpr std::uintptr_t IconDuration       = 0x058; // IconRevealFxSettings.Duration (desc + 0x68)
 }
 
 namespace RadiusInteractEntityModel {
@@ -1599,15 +1651,17 @@ inline constexpr std::uintptr_t AlarmTs      = 0x10; // TimestampData (+0x18 i64
 inline constexpr std::uintptr_t IsAlarm      = 0x18; // BoolData (+0x18 u8)
 inline constexpr std::uintptr_t IsHacked     = 0x20; // BoolData (+0x18 u8)
 inline constexpr std::uintptr_t Description  = 0x28;
-inline constexpr std::uintptr_t DescEntityId = 0x20; // LocationSecurityAlarmDescription
+inline constexpr std::uintptr_t DescEntityId = 0x028; // LocationSecurityAlarmDescription
 }
 
 namespace SecurityPanelModel {
 inline constexpr std::uintptr_t IsHacked    = 0x10; // BoolData (+0x18 u8)
 inline constexpr std::uintptr_t Description = 0x18; // LocationPanelDescription
-inline constexpr std::uintptr_t DescPos     = 0x30; // Vector3
+inline constexpr std::uintptr_t DescPos     = 0x018; // Vector3
 }
 
+// Kept: workbench/trader description holders are plain classes the dump no
+// longer names; nothing consumed them, they stay for read fallbacks.
 namespace WorkbenchWorldModels {
 inline constexpr std::uintptr_t CryptoIsActive          = 0x20; // Primitive<bool>
 inline constexpr std::uintptr_t CryptoDescription       = 0x30;
@@ -1643,12 +1697,14 @@ inline constexpr std::uintptr_t StateChangeCooldown = 0x58; // +0x10 TimestampDa
 
 namespace LocationDoorModel {
 inline constexpr std::uintptr_t UnlockState     = 0x28; // PrimitiveModel or direct ReferenceData
-inline constexpr std::uintptr_t UnlockStateValue = 0x10; // direct ReferenceData fallback
+inline constexpr std::uintptr_t UnlockStateValue = 0x028; // direct ReferenceData fallback
 inline constexpr std::uintptr_t Description     = 0x30; // LocationDoorDescription
 inline constexpr std::uintptr_t DescWorldPos    = 0x30; // Vector3
 inline constexpr std::uintptr_t InnerDoorModel  = 0x38;
 }
 
+// Kept: timed-entity and delayed-use wrappers were folded away; the offsets are
+// unchanged and only read behind class checks.
 namespace TimedEntityModels {
 inline constexpr std::uintptr_t UnlockTime = 0x18; // UnlockEntityModel (i64 ms)
 inline constexpr std::uintptr_t CastTime   = 0x18; // BreachEntityModel (i64 ms)
@@ -1657,7 +1713,7 @@ inline constexpr std::uintptr_t CastTime   = 0x18; // BreachEntityModel (i64 ms)
 // Spawn message declarations (metadata only; no live invocation path)
 // ------------------------------------------------------------------
 namespace SetInventoryItemCheatMessage {
-inline constexpr std::uintptr_t Rva = 0x049C5E60;
+inline constexpr std::uintptr_t Rva = 0x42AD660;
 inline constexpr std::uintptr_t SlotSource      = 0x20;
 inline constexpr std::uintptr_t InventorySlot   = 0x28;
 inline constexpr std::uintptr_t EquipSlot       = 0x30;
@@ -1671,12 +1727,12 @@ inline constexpr std::uintptr_t EntityId        = 0x68;
 }
 
 namespace CheatFillExternalInventoryMessage {
-inline constexpr std::uintptr_t Rva  = 0x049B0A60;
+inline constexpr std::uintptr_t Rva  = 0x4297F80;
 inline constexpr std::uintptr_t Item = 0x28;
 }
 
 namespace CheatAddCoinsMessage {
-inline constexpr std::uintptr_t Rva    = 0x049823E0;
+inline constexpr std::uintptr_t Rva    = 0x4269790;
 inline constexpr std::uintptr_t Amount = 0x20;
 }
 
@@ -1722,39 +1778,40 @@ inline constexpr std::uintptr_t MethodReturnType = 0xCA60;
 inline constexpr std::uintptr_t TypeCode        = 0x73E360;
 }
 
-// TypeInfo pointer RVAs from the current Dump7 script.json. Runtime class
-// identity checks guard their use. BattleModel and related entries remain
-// fallbacks for sessions where the Game root has not been located yet.
+// TypeInfo pointer RVAs, dump-derived from build 27506826 (upload mxt3atnz).
+// Runtime class identity checks guard their use. BattleModel and related
+// entries remain fallbacks for sessions where the Game root has not been
+// located yet.
 //
-// 2026-12-18: the whole table moved into the 0x74xxxxxx range. Only the entries
-// named in the patch report below are re-pinned (GameModel, WorldEntitiesModel);
-// everything else still carries the 0x82xxxxxx value and is STALE. Every
-// consumer validates the resolved class by name, so a stale slot only costs the
-// by-name/AOB fallback.
+// 2026-12-18: the whole table moved into the 0x74xxxxxx range; every value below
+// is pinned to the dump, so a re-pin of the binary means re-running
+// tools/sdk/fetch_dump.py + check_offsets.py --all.
+inline constexpr const char* kDumpProvenance =
+    "HyperSDK rob-run upload mxt3atnz-463396, build 27506826, metadata v39, sha 4d66edc6";
 namespace TypeInfo {
-inline constexpr std::uintptr_t UnityCamera                = 0x81924A0;
-inline constexpr std::uintptr_t BattleModel                = 0x8265610;
-inline constexpr std::uintptr_t BattleEntitiesModel        = 0x8261850;
-inline constexpr std::uintptr_t BattleEntitiesUpdater      = 0x8261D30;
-inline constexpr std::uintptr_t BattleCharacterEntityModel = 0x825AB70;
-inline constexpr std::uintptr_t PlayerEntityModel          = 0x818B1E8;
-inline constexpr std::uintptr_t BattleCameraModel          = 0x823B900; // was 0x8258130 (27148287)
-inline constexpr std::uintptr_t ClientCharacterSlotsModel  = 0x820E368;
-inline constexpr std::uintptr_t GlobalModel                = 0x81DCC50;
-inline constexpr std::uintptr_t WorldEntitiesModel         = 0x74D4688; // 2026-12-18: was 0x822A7D8
-inline constexpr std::uintptr_t BattleCharacterModel       = 0x823F6B0; // STALE (was 0x825BEF0 on 27148287)
-inline constexpr std::uintptr_t GameModel                  = 0x74B1C68; // 2026-12-18: was 0x81D55D0
-inline constexpr std::uintptr_t GameModels                 = 0x81B95E8; // STALE (2026-12-10 value)
-inline constexpr std::uintptr_t Game                      = 0x81D4608;
-inline constexpr std::uintptr_t CinemachineCore            = 0x81F00C8;
-inline constexpr std::uintptr_t EnvironmentPresetsDescription = 0x819EAC8; // STALE, class is now Models.References.EnvironmentPreset
+inline constexpr std::uintptr_t UnityCamera                = 0x74949F0;
+inline constexpr std::uintptr_t BattleModel                = 0x745E278;
+inline constexpr std::uintptr_t BattleEntitiesModel        = 0x745AB40;
+inline constexpr std::uintptr_t BattleEntitiesUpdater      = 0x745AFA0;
+inline constexpr std::uintptr_t BattleCharacterEntityModel = 0x74548F0;
+inline constexpr std::uintptr_t PlayerEntityModel          = 0x744B220;
+inline constexpr std::uintptr_t BattleCameraModel          = 0x74522E0;
+inline constexpr std::uintptr_t ClientCharacterSlotsModel  = 0x7508550;
+inline constexpr std::uintptr_t GlobalModel                = 0x74B8748;
+inline constexpr std::uintptr_t WorldEntitiesModel         = 0x74D4688;
+inline constexpr std::uintptr_t BattleCharacterModel       = 0x7455A90;
+inline constexpr std::uintptr_t GameModel                  = 0x74B1C68;
+inline constexpr std::uintptr_t GameModels                 = 0x74B1DE8;
+inline constexpr std::uintptr_t Game                      = 0x74B0D90;
+inline constexpr std::uintptr_t CinemachineCore            = 0x74EBFF0;
+inline constexpr std::uintptr_t EnvironmentPresetsDescription = 0x7489268; // class is now Models.References.EnvironmentPreset
 inline constexpr std::uintptr_t EnvironmentPresets         = EnvironmentPresetsDescription;
-inline constexpr std::uintptr_t BattleDistancesConfigs    = 0x8261510;
-inline constexpr std::uintptr_t InventorySlot              = 0x82942E8;
-inline constexpr std::uintptr_t CumulativeCargoDescriptions = 0x8247918;
-inline constexpr std::uintptr_t StorageDescriptions         = 0x8183AF0;
-inline constexpr std::uintptr_t ShelvingDescriptions         = 0x82589E8;
-inline constexpr std::uintptr_t BlindedEffect              = 0x827D038;
+inline constexpr std::uintptr_t BattleDistancesConfigs    = 0x745A858;
+inline constexpr std::uintptr_t InventorySlot              = 0x744FF28;
+inline constexpr std::uintptr_t CumulativeCargoDescriptions = 0x743A758;
+inline constexpr std::uintptr_t StorageDescriptions         = 0x74344F8;
+inline constexpr std::uintptr_t ShelvingDescriptions         = 0x74FD0B8;
+inline constexpr std::uintptr_t BlindedEffect              = 0x7471BE8;
 }
 
 // ------------------------------------------------------------------

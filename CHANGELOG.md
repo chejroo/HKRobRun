@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-12-18 (dump-verified revision)
+
+### Offsets now derived from a HyperSDK dump, not from the forum report
+- **New tooling:** `tools/sdk/fetch_dump.py` pulls the dump parts of the patched build (upload `mxt3atnz`, build `27506826`) into a gitignored cache and refuses anything whose `exe_sha256` / `pe_timestamp` / `pe_size` / metadata version does not match the pins in `RobRunSDK.h`. `tools/sdk/check_offsets.py` compares header against dump and reports `OK`/`MOVED`/`GONE`, with `--apply`, `--suggest` and `--emit`; both scopes are at `GONE=0 MOVED=0`.
+- **Four report values were wrong and are corrected:** `GameModel::GlobalModel` is `0x30` (report said `0x38`), `GlobalModel::RealmInfoModel` is `0x258`, `ScreensUpdater::DisposeModels` is `0x30` (`0x20` broke the loot preview), and `CinemachineBrain`'s old `+0xA0` prev-camera slot no longer exists in CM3 (kept as a fallback constant only).
+- **`WorldEntitiesModel` re-derived in full:** the class was re-declared in declaration order (size `0x8F0`), the old `0x4xx` block does not map. All ~40 consumed collections are re-pinned from the dump (`Containers 0x20`, `Loots 0x38`, `BuildingCargos 0x100`, `BarterTraders 0x460`, `SecurityAlarmBuildings 0x370`, `LocationSecurityAlarms 0x7C0`), plus the new members (`DefenseBlockPrivateModels`, `WaterZones`, `LootableObjectGroups`, `CargoProductionWorkbenchResultCargoSlots`, …).
+- **Whole `TypeInfo` table re-pinned** from the dump (`0x74xxxxxx` band), including `Game`, `BattleModel`, `BattleEntitiesUpdater`, `BattleCameraModel`, `BattleCharacterModel`, `CinemachineCore`. `ClassTable::Slot` and `AccessorRva` remain stale by design (advisory, self-healing) and are documented as such.
+- **~130 renamed fields** (patch renames, identical shape) are carried by an explicit alias table so the header keeps its stable names: e.g. `BattleCharacterModel::NicknameModel` → `Nickname`, `BattleModel::CharacterSlotsModelLegacy` → `BattleCharacterSlotsModel`, `CommonModel` → `BattleCharacterCommonData`, `InventoryItemDescriptions`/`DescriptionModel<T>`/`Il2Cpp` wrappers realigned.
+- **New types present in the dump** (not consumed yet, recorded for the Base Defense work): `DefenseModuleDamageZoneDescription`, `CompoundWallDefenseModuleDamageZoneUpdater`, `RaidLockConfig`, `RaidLockBuffUpdater`, `CharacterDamageZonesModel`.
+- **Build:** Release green; `HK.exe` starts, initialsises, registers its hotkey and renders its first frame. Live smoke test (attach/FOV/ESP/bag) still needs one session with the DMA cable attached.
+
 ## 2026-12-18
 
 ### Offsets: Cinemachine 3.1 patch (reported, not yet measured)

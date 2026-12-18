@@ -1,13 +1,23 @@
 # 2026-12-18 patch offset check
 
+**Status: dump-verified.** The report-only stage is closed. A HyperSDK dump of
+the patched binary (upload `mxt3atnz-463396`, build `27506826`, metadata v39,
+`exe_sha256` / `exe_size` identical to the installed `GameAssembly.dll`) was
+pulled with `tools/sdk/fetch_dump.py` and every consumed constant was compared
+by `tools/sdk/check_offsets.py`. Current state: `GONE=0 MOVED=0 AMBIGUOUS=0
+NO-CLASS=0` for both the consumed and the `--all` scope.
+
+The dump also *disproved* four report-derived values (`GameModel::GlobalModel`,
+`GlobalModel::RealmInfoModel`, `ScreensUpdater::DisposeModels`, the removed
+`CinemachineBrain` prev-camera slot) and showed `WorldEntitiesModel` as a full
+re-declaration instead of a shift - all corrected below.
+
 ## Source
 
-A public patch report (forum post) covered the 2026-12-18 `ROB RUN` build. The
-report is the only input for this revision - no local dump, no running process,
-no measured PE fingerprint. Everything below is therefore *reported*, not
-verified, except where an offset matches the previous build unchanged.
-
-Key structural points:
+The patch report named the shape (Cinemachine 3.1, TypeInfo band move,
+`_screensUpdater` insertion, `RegionUserBanModel`, `Nickname` -0x8,
+`_plotKinematicObjectsControllerIds`) and is confirmed by the dump. Structural
+points:
 
 - Cinemachine was bumped to 3.1: `CinemachineBrain.m_CameraState` is now an
   inline struct at `+0x90` (was the `<CurrentCameraState>` property at `+0xB0`)
@@ -34,20 +44,21 @@ Key structural points:
 | Item | Old | New |
 | --- | --- | --- |
 | `Cinemachine::BrainCameraState` | `0xB0` (as FOV) | `0x90` + `CameraState` block |
+| `Cinemachine::BrainActiveCameraPrev` | `0xA0` | gone in CM3, kept (unused) |
 | `Game::GameModel` | `0xD8` | `0xE0` |
 | `Game::ScreensUpdater` | - | `0xD0` (validated fast path) |
-| `Game::BuiltInModel` / `PaymentsProcessor` | `0xD0` / `0xE0` | `0xD8` / `0xE8` (shifted, inferred) |
-| `GameModel::GlobalModel` | `0x30` | `0x38` |
+| `Game::BuiltInModel` / `PaymentsProcessor` | `0xD0` / `0xE0` | `0xD8` / `0xE8` (dump) |
+| `GameModel::GlobalModel` | `0x38` | `0x30` (dump; the report's +0x8 was wrong) |
+| `GlobalModel::RealmInfoModel` | `0x260` | `0x258` |
 | `GlobalModel::EosGlobalModel` | `0x3A0` | `0x3A8` |
 | `BattleCharacterPublicData::Nickname` | `0x50` | `0x48` |
 | `BattleScreenContent::RevealViewDescriptions` | `0x540` | `0x548` |
 | `BattleScreenContent::Scene` | `0x578` | `0x580` |
 | `StartGameScreenUpdater::_battleUpdaters` | `0xB8` | `0xA0` |
-| `InventoryItemDescriptions::ReferencesItemEnum` | `0x658` | `0x670` |
+| `ScreensUpdater::DisposeModels` | `0x20` | `0x30` (broke the loot preview) |
 | `RobberInventoryCostModel` | 7 members, two aggregates | 5 members, cash/items split |
-| `TypeInfo::GameModel` | `0x81D55D0` | `0x74B1C68` |
-| `TypeInfo::WorldEntitiesModel` | `0x822A7D8` | `0x74D4688` |
-| `WorldEntitiesModel::RouletteModels` / `SecurityAlarmBuildings` | - | `0x488` / `0x7F8` |
+| all 30 `TypeInfo` entries | `0x81/0x82xxxxxx` | dump `0x74xxxxxx` |
+| `WorldEntitiesModel` | 50 stale members | re-derived from the dump (`0x8F0`, e.g. `BarterTraders 0x460`, `SecurityAlarmBuildings 0x370`) |
 
 `Inventory::ReadBag` now reads the five contiguous cost ints from
 `CharacterEquip` and re-derives the removed container aggregates as
@@ -57,33 +68,39 @@ active-updater walk. `ReadMoneyRules` tries the renamed
 `Models.References.EnvironmentPreset` class through the by-name resolver after
 the stale TypeInfo slot fails.
 
-## Still open
+## Closed
 
-1. **~~PE fingerprint~~ — done.** Measured on 2026-12-18 with
+1. **PE fingerprint** - measured on 2026-12-18 with
    `tools/fingerprint/read_build_fingerprint.ps1 -GameDir "D:\GRY\Steam\steamapps\common\Rob Run"`:
    GameAssembly `0x6B25229D` / `0x081F1000`, SHA-256
    `4d66edc6f5ac561e3ed59f345a90b6daacd34bc3715090a60bbec31b1525f910`.
    `UnityPlayer.dll` is byte-identical to the Dec 2 build (`0x6AF4D650` /
-   `0x02470000`), which confirms the report. The pins are in `RobRunSDK.h` and
-   the pure-read gate no longer trips on build identity.
-2. **TypeInfo table.** Only the two reported entries were re-pinned. Every other
-   `TypeInfo` constant is stale and still points into the old `0x82xxxxxx` band.
-   All consumers validate by class name and fall back to `FindClassByName` /
-   the AOB class-table scan, so this degrades resolution instead of breaking
-   it - but it should be refreshed from one `script.json` pass.
-3. **`WorldEntitiesModel` ordering.** The report's `_barterTraders` /
-   `_rouletteModels` sit *before* `containers` (`0x460`/`0x488`), while this
-   header's `BarterTraders` is at `0x8A8` - the two numberings do not line up.
-   The additions were therefore pinned from the report verbatim and the existing
-   tail (none of it consumed) was left as-is pending a fresh dump. Consumed
-   entries (`SecurityAlarms` `0x5E0`, `LocationSecurityAlarms` `0x7B0`) are
-   below the insertion point and were not touched.
-4. **`ClassTable::Slot`, `AccessorRva`, `ClassIndex`.** Marked stale in the
-   header. The class-table slot self-heals through the signature scan, the
-   accessor block is advisory only, and a wrong TypeDef index fails the name
-   check - none of them can mis-identify a class.
-5. **`UnityPlayer.dll`.** Unchanged per the report, so the GOM / reflector RVAs
-   are still the Dec 2 values; no action.
+   `0x02470000`). The pins are in `RobRunSDK.h` and `fetch_dump.py` re-checks
+   them on every fetch, so a foreign dump cannot be applied silently.
+2. **TypeInfo table** - all entries re-derived from the dump.
+3. **`WorldEntitiesModel`** - re-derived in full from the dump (see above).
+4. **Renames** - ~130 fields the patch renamed without changing shape are
+   carried by the `ALIASES` table in `tools/sdk/check_offsets.py`, so the header
+   keeps its stable names and the checker still proves the offsets.
+5. **Kept without a dump successor** - native Unity layout
+   (`UnityTransform`, `LocalTRS`, `Cinemachine`/`Fov` statics, view bones,
+   `AimAssist`) and a handful of unconsumed wrappers; all annotated in the
+   header and listed in `KEPT`.
+
+## Still open
+
+1. **`ClassTable::Slot`, `AccessorRva`, `ClassIndex`.** Still stale and marked
+   as such. The dump has no loaded-class-table slot and no exported `il2cpp_*`
+   API, so neither can be derived from it. All three are advisory: the slot
+   self-heals through the AOB scan, the accessor block drives nothing, and a
+   wrong TypeDef index fails the name check.
+2. **Live smoke test on the patched build.** Not yet run: the DMA cable was not
+   attached when this revision was built. `Build\Release\HK\HK.exe` starts,
+   initialises, registers its hotkey and renders its first frame
+   (`hk-diag.log`), which covers the fingerprint gate and window setup; attach,
+   FOV, ESP depth and bag value still need one session with the game running.
+3. **`UnityPlayer.dll`.** Unchanged, so the GOM / reflector RVAs stay at the
+   Dec 2 values; no action.
 
 ## Removed by the patch (no local consumer)
 
