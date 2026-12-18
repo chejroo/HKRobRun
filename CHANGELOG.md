@@ -2,6 +2,13 @@
 
 ## 2026-12-18
 
+### Aim: stable lock with several enemies in the cone
+- **Fixed the aim thrashing between two neighbours (no shots landing):** three causes.
+
+1. The cover-promotion timer was a single global slot keyed by entity, so evaluating target B overwrote target A's timer; with two enemies each tick reset the other's clock, neither ever reached `Cover Promote Delay` and both kept being rejected as "no eligible bone" — the lock bounced back and forth. The timers are now per entity (8-slot table, no allocation) and are cleared when the target clears cover or the lock drops.
+2. Target scoring was a bare argmin over crosshair distance, so pixel-level jitter and the humanize offset were enough to swap the chosen target the instant `Target Switch Delay` expired. The engaged target now carries a score bonus (0.65, i.e. a newcomer must be 35 % better) before it takes the lock.
+3. Every re-selection paid the full randomized hand-off delay (60-190 ms with `stopAiming`), so with a fast swap rate the crosshair was in a hold nearly all the time. A re-selection inside 700 ms of engagement now uses a third of the delay (floor 40 ms).
+
 ### Aim: ABCurves no longer orbits the target
 - **Fixed the circling crosshair after the ABCurves default:** the planner keeps its own velocity while the residual error is refreshed from a frame-lagged observation, so the emitted step flew past the bone, the sign flipped and the next tick drove it back. Every emitter (device scheduler, cursor fallback, memory write path) now clamps the step per axis to what is still left to travel, and the device path drops the stream once the residual sits inside the deadzone.
 - `ABCurvesScale` is documented as a sensitivity mapping, not a speed knob; the clamp keeps a mis-scaled value from turning into an orbit.

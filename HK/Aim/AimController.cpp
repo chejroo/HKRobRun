@@ -110,6 +110,7 @@ static float HandJitterOffset(int axis, double seconds)
 
 
 void ResetBoneEscalation(int targetId);
+void ResetCoverTimers();
 
 void DropTargetLock()
 {
@@ -125,6 +126,7 @@ void ClearTargetLock()
     g_lostTarget = -1;
     g_targetLostMs = 0;
     ResetBoneEscalation(-1);
+    ResetCoverTimers();
 }
 
 void MarkTargetLost(std::uint64_t nowMs)
@@ -146,10 +148,50 @@ float g_escalateLastHealth = -1.f;
 std::uint64_t g_escalateLastHitMs = 0;
 bool g_escalateActive = false;
 
-// TASK 14: cover-promotion hysteresis. Only the target that has been blocked
-// continuously keeps its timer; a new target restarts it.
-static int s_coverBlockedTarget = -1;
-static std::uint64_t s_coverBlockedSinceMs = 0;
+// TASK 14: cover-promotion hysteresis. The timer is per entity: with two
+// enemies side by side a single global slot was overwritten on every tick, so
+// neither target ever accumulated the delay, both kept being rejected and the
+// aim flipped between them instead of engaging one.
+constexpr int kCoverTimers = 8;
+// Score multiplier for the currently engaged target (0.65 = a newcomer must be
+// 35 % better before it takes the lock).
+constexpr float kStickyScoreFactor = 0.65f;
+// Engagement shorter than this counts as a rapid re-selection (see the reaction
+// delay block): a full 60-190 ms hand-off hold every time never lets the
+// crosshair settle while two enemies are in the cone.
+constexpr std::uint64_t kQuickSwitchEngageMs = 700;
+struct CoverTimer { int id = 0; std::uint64_t sinceMs = 0; };
+static CoverTimer s_coverTimers[kCoverTimers];
+
+// Returns the first tick this entity was seen blocked, starting a fresh timer
+// on first sight. The slot table is tiny on purpose - a per-tick map on the aim
+// path would allocate.
+static std::uint64_t CoverBlockedSince(int id, std::uint64_t nowMs)
+{
+    for (const auto& t : s_coverTimers)
+        if (t.id == id && t.id != 0) return t.sinceMs;
+    CoverTimer* slot = nullptr;
+    CoverTimer* oldest = nullptr;
+    for (auto& t : s_coverTimers) {
+        if (t.id == 0) { slot = &t; break; }
+        if (!oldest || t.sinceMs < oldest->sinceMs) oldest = &t;
+    }
+    if (!slot) slot = oldest;
+    slot->id = id;
+    slot->sinceMs = nowMs;
+    return nowMs;
+}
+
+static void CoverBlockedClear(int id)
+{
+    for (auto& t : s_coverTimers)
+        if (t.id == id) t.id = 0;
+}
+
+void ResetCoverTimers()
+{
+    for (auto& t : s_coverTimers) t.id = 0;
+}
 
 void ResetBoneEscalation(int targetId)
 {
@@ -2761,11 +2803,8 @@ void Tick()
                 // running the moment it clears.
                 bool promoteReady = true;
                 if (cfg.CoverPromoteDelayMs > 0) {
-                    if (s_coverBlockedTarget != ent.entityId) {
-                        s_coverBlockedTarget = ent.entityId;
-                        s_coverBlockedSinceMs = nowMs;
-                    }
-                    promoteReady = nowMs - s_coverBlockedSinceMs >=
+                    const std::uint64_t blockedSince = CoverBlockedSince(ent.entityId, nowMs);
+                    promoteReady = nowMs - blockedSince >=
                         static_cast<std::uint64_t>(cfg.CoverPromoteDelayMs);
                 }
                 Vector3 altPoint{};
@@ -2779,7 +2818,7 @@ void Tick()
                     continue;
                 }
             } else {
-                s_coverBlockedTarget = -1;
+                CoverBlockedClear(ent.entityId);
             }
         }
         Vector2 screen{};
@@ -2830,9 +2869,14 @@ void Tick()
             score = (ent.healthKnown && ent.health > 0.f) ? ent.health : (10000.f + distance);
         }
 
-        if (best.id < 0 || score < bestScore) {
+        // Sticky selection: the engaged target carries a score bonus so a second
+        // body standing next to it cannot steal the lock the moment the dwell
+        // expires. Without it the aim ping-pongs between two neighbours and
+        // never finishes a move.
+        const float scored = (candidate.id == g_lastTarget) ? score * kStickyScoreFactor : score;
+        if (best.id < 0 || scored < bestScore) {
             best = candidate;
-            bestScore = score;
+            bestScore = scored;
         }
     }
 
@@ -2904,7 +2948,14 @@ void Tick()
             // which loses close fights. Floor 60 ms, +-70 ms around the setting.
             const float lowMs = (std::max)(60.f, static_cast<float>(cfg.ReactionDelayMs) - 70.f);
             const float highMs = static_cast<float>(cfg.ReactionDelayMs) + 70.f;
-            const int delayMs = static_cast<int>(std::clamp(gauss(s_reactionRng), lowMs, highMs));
+            int delayMs = static_cast<int>(std::clamp(gauss(s_reactionRng), lowMs, highMs));
+            // Rapid re-selection: the target we are leaving had barely been
+            // engaged, so paying the full hand-off hold again is what made the
+            // aim stutter between two neighbours instead of tracking either.
+            const std::uint64_t engagedMs = (g_trackingSinceMs != 0 && nowMs > g_trackingSinceMs)
+                ? nowMs - g_trackingSinceMs : 0;
+            if (engagedMs != 0 && engagedMs < kQuickSwitchEngageMs)
+                delayMs = (std::max)(40, delayMs / 3);
             g_reactionHoldUntilMs = nowMs + static_cast<std::uint64_t>(delayMs);
         } else {
             g_reactionHoldUntilMs = 0;
