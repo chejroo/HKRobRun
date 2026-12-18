@@ -59,11 +59,13 @@ the stale TypeInfo slot fails.
 
 ## Still open
 
-1. **PE fingerprint.** `kPeTimestamp`, `kPeSizeOfImage`, both UnityPlayer pins
-   and the GameAssembly SHA-256 are the 2026-12-10 values and now mismatch.
-   Run `tools/fingerprint/read_build_fingerprint.ps1` on the gaming PC and
-   replace them; until then the pure-read gate stays engaged and memory writes
-   are off.
+1. **~~PE fingerprint~~ — done.** Measured on 2026-12-18 with
+   `tools/fingerprint/read_build_fingerprint.ps1 -GameDir "D:\GRY\Steam\steamapps\common\Rob Run"`:
+   GameAssembly `0x6B25229D` / `0x081F1000`, SHA-256
+   `4d66edc6f5ac561e3ed59f345a90b6daacd34bc3715090a60bbec31b1525f910`.
+   `UnityPlayer.dll` is byte-identical to the Dec 2 build (`0x6AF4D650` /
+   `0x02470000`), which confirms the report. The pins are in `RobRunSDK.h` and
+   the pure-read gate no longer trips on build identity.
 2. **TypeInfo table.** Only the two reported entries were re-pinned. Every other
    `TypeInfo` constant is stale and still points into the old `0x82xxxxxx` band.
    All consumers validate by class name and fall back to `FindClassByName` /

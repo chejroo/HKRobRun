@@ -217,17 +217,18 @@ block and re-derives the totals as cash + items. Only `TypeInfo::GameModel` and
 rest of the TypeInfo table, `ClassTable::Slot`, `ClassIndex` and `AccessorRva`
 are marked STALE and rely on the existing name validation / AOB fallbacks.
 `ReadMoneyRules` accepts the renamed `Models.References.EnvironmentPreset`
-class. PE fingerprints stay STALE, so the pure-read gate remains engaged.
+class. PE fingerprints were measured on 2026-12-18 and pinned (GameAssembly
+`0x6B25229D`/`0x081F1000`; UnityPlayer unchanged), so the pure-read gate no
+longer trips on build identity.
 
 Notes: `docs/issues/2026-12-18-patch-offsets.md`; changelog: `CHANGELOG.md`.
 
 ## Open items
 
-1. **Measured build fingerprints** — PE timestamp / SizeOfImage / SHA-256 of
-   GameAssembly.dll and UnityPlayer.dll for the **2026-12-18** build are still
-   STALE markers in `RobRunSDK.h`. Run
-   `tools/fingerprint/read_build_fingerprint.ps1` on the gaming PC and fill
-   the marked constants (follow-up commit; pure-read gate keys off them).
+1. **Measured build fingerprints** — done for **2026-12-18** (GameAssembly
+   `0x6B25229D` / `0x081F1000` / SHA-256 `4d66edc6…25f910`, UnityPlayer
+   unchanged); `kPe*`/`k*Sha256` in `RobRunSDK.h` are filled. Re-run
+   `tools/fingerprint/read_build_fingerprint.ps1` on every game patch.
 2. **abcurves generator** — if the original curve generator surfaces, rebuild
    `tools/abcurves_continuous.bin` with private seeds and refresh its
    manifest entry; until then the shipped curve DB is stock-derived (the

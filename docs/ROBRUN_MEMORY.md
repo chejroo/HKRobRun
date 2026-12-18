@@ -17,18 +17,18 @@ pointer, class identity, field offset and finite value before use.
 | Process | `ROB RUN.exe` |
 | Game build ID | Steam build `27148287` (installed files observed 2026-12-04), re-pinned 2026-12-18 for the Cinemachine 3.1 patch |
 | Code module | `GameAssembly.dll` |
-| GameAssembly PE TimeDateStamp | `0x6B12E2A6` (STALE - pending re-measure) |
-| GameAssembly PE SizeOfImage | `0x09064000` (STALE - pending re-measure) |
-| GameAssembly SHA-256 | `31b8ae3934afb20fdbc4d384633b746a7b7661c3c95eb72eb41b69321128ffcac` (STALE - pending re-measure) |
-| UnityPlayer PE TimeDateStamp | `0x6AF4D650` (STALE - pending re-measure) |
-| UnityPlayer PE SizeOfImage | `0x02470000` (STALE - pending re-measure) |
+| GameAssembly PE TimeDateStamp | `0x6B25229D` (measured 2026-12-18) |
+| GameAssembly PE SizeOfImage | `0x081F1000` (measured 2026-12-18) |
+| GameAssembly SHA-256 | `4d66edc6f5ac561e3ed59f345a90b6daacd34bc3715090a60bbec31b1525f910` (measured 2026-12-18) |
+| UnityPlayer PE TimeDateStamp | `0x6AF4D650` (unchanged - UnityPlayer not patched) |
+| UnityPlayer PE SizeOfImage | `0x02470000` (unchanged - UnityPlayer not patched) |
 
 The 2026-12-18 patch changed `GameAssembly.dll` (Cinemachine 3.1, TypeInfo
 table moved into `0x74xxxxxx`, `Game`/`GameModel` field insertions,
-`RobberInventoryCostModel` cash/items split). `UnityPlayer.dll` stays on the
-Dec 2 build, so the GOM / reflector RVAs are unchanged. Until the PE
-fingerprint is re-measured the pure-read gate stays engaged - see
-[the issue note](issues/2026-12-18-patch-offsets.md).
+`RobberInventoryCostModel` cash/items split). `UnityPlayer.dll` is byte-identical
+to the Dec 2 build, so the GOM / reflector RVAs are unchanged. The PE
+fingerprint was measured on 2026-12-18 and matches, so the write gate is armed
+again; the remaining open points are in the issue note.
 
 Offsets below are specific to this build. Native pointers, module bases and
 object addresses must be resolved per session.

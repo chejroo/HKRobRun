@@ -8,7 +8,7 @@
 - **Cost model split:** `RobberInventoryCostModel` lost its two container aggregates; `Inventory::ReadBag` reads the new five-int block from `CharacterEquip` and re-derives inventory/vehicle totals as `cash + items`, so the bag value keeps its meaning.
 - **Other re-pins:** `BattleCharacterPublicData.Nickname` `0x50` -> `0x48`, `BattleScreenContent.RevealViewDescriptions` `0x540` -> `0x548` and `Scene` `0x578` -> `0x580`, `StartGameScreenUpdater._battleUpdaters` `0xB8` -> `0xA0`, `References.InventoryItemDescriptions` `0x658` -> `0x670`. `ReadMoneyRules` also accepts the renamed `Models.References.EnvironmentPreset` class.
 - **TypeInfo:** the whole table moved into `0x74xxxxxx`; only `GameModel` (`0x74B1C68`) and `WorldEntitiesModel` (`0x74D4688`) are re-pinned. Every other slot, `ClassTable::Slot`, `ClassIndex` and `AccessorRva` are marked STALE - all of them are name-validated or self-healing, so they cost resolution speed only.
-- **PE fingerprint is open:** the 2026-12-10 pins no longer match, so the pure-read gate stays engaged (memory aim writes off) until `tools/fingerprint/read_build_fingerprint.ps1` is run on the gaming PC. Details and the remaining open points in `docs/issues/2026-12-18-patch-offsets.md`.
+- **PE fingerprint measured (2026-12-18):** GameAssembly `0x6B25229D` / `0x081F1000`, SHA-256 `4d66edc6…25f910`; UnityPlayer is byte-identical to the Dec 2 build (`0x6AF4D650` / `0x02470000`). The pins are updated, so the pure-read gate no longer trips on build identity and the write path (memory aim, recoil assist) is usable again — with `MemWriteMaster` on.
 
 ### Aim: stable lock with several enemies in the cone
 - **Fixed the aim thrashing between two neighbours (no shots landing):** three causes.

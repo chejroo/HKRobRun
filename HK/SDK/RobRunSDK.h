@@ -24,13 +24,13 @@ namespace rr {
 // re-measured on the gaming PC with tools/fingerprint/read_build_fingerprint.ps1
 // before the pure-read gate is trusted again (do NOT invent values - see
 // docs/issues/2026-12-18-patch-offsets.md).
-inline constexpr const char* kBuild = "2026-12-18 (post-patch, Cinemachine 3.1, two TypeInfo entries re-pinned, rest STALE, fingerprint pending re-measure)";
-inline constexpr std::uint32_t kPeTimestamp = 0x6B12E2A6u;         // STALE (27148287) - pending re-measure
-inline constexpr std::uint32_t kPeSizeOfImage = 0x09064000u;       // STALE (27148287) - pending re-measure
+inline constexpr const char* kBuild = "2026-12-18 (post-patch, Cinemachine 3.1, two TypeInfo entries re-pinned, rest STALE, fingerprint measured)";
+inline constexpr std::uint32_t kPeTimestamp = 0x6B25229Du;         // measured 2026-12-18
+inline constexpr std::uint32_t kPeSizeOfImage = 0x081F1000u;       // measured 2026-12-18
 inline constexpr const char* kGameAssemblySha256 =
-    "31b8ae3934afb20fdbc4d384633b746a7b7661c3c95eb72eb41b69321128ffcac"; // STALE (27148287) - pending re-measure
-inline constexpr std::uint32_t kUnityPlayerPeTimestamp = 0x6AF4D650u;   // STALE (27148287) - pending re-measure
-inline constexpr std::uint32_t kUnityPlayerPeSizeOfImage = 0x02470000u; // STALE (27148287) - pending re-measure
+    "4d66edc6f5ac561e3ed59f345a90b6daacd34bc3715090a60bbec31b1525f910"; // measured 2026-12-18
+inline constexpr std::uint32_t kUnityPlayerPeTimestamp = 0x6AF4D650u;   // unchanged (UnityPlayer not patched)
+inline constexpr std::uint32_t kUnityPlayerPeSizeOfImage = 0x02470000u; // unchanged (UnityPlayer not patched)
 inline constexpr const wchar_t* kProcess = L"ROB RUN.exe";
 inline constexpr const wchar_t* kModule = L"GameAssembly.dll";
 inline constexpr const wchar_t* kUnityModule = L"UnityPlayer.dll";
