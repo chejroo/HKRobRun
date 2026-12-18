@@ -383,7 +383,8 @@ struct DeviceSession::Impl {
                 contributions[i] = v; used[i] = true;
                 sum.x += v.x; sum.y += v.y;
             }
-            abFastWake = wantAbRenderer && !stick;
+            abFastWake = wantAbRenderer && !stick &&
+                c.kind != DeviceKind::Makcu && c.kind != DeviceKind::KmboxUsb;
             if (!any) { combinedQuantizer.Reset(); abRenderer.Reset(); }
             if (!wantAbRenderer) abRenderer.Reset();
             const float limit = stick ? 32767.f : 127.f;
@@ -404,6 +405,14 @@ struct DeviceSession::Impl {
                         abRenderer.Begin(abRenderSeed);
                     const auto rep = abRenderer.Step(sum.x * scale.x, sum.y * scale.y, abRenderDt, int(limit));
                     counts = { float(rep.dx), float(rep.dy) };
+                    // The renderer replays a human velocity profile and may emit
+                    // more than this tick planned; without a ceiling the error
+                    // flips sign and the crosshair orbits the bone. Allow a 25 %
+                    // overshoot for the profile, never more.
+                    const float roomX = std::fabs(sum.x * scale.x) * 1.25f + 1.f;
+                    const float roomY = std::fabs(sum.y * scale.y) * 1.25f + 1.f;
+                    counts.x = std::clamp(counts.x, -roomX, roomX);
+                    counts.y = std::clamp(counts.y, -roomY, roomY);
                 } else {
                     counts = combinedQuantizer.Round({sum.x * scale.x, sum.y * scale.y}, int(limit));
                 }

@@ -1,5 +1,26 @@
 # Changelog
 
+## 2026-12-18 (aim: crosshair circled the target)
+
+Three defects in the hardware aim path, all of them plain to read in the code:
+
+- **`Aim Deadzone` was dead weight.** `AimController` hardcoded
+  `settings.deadzonePixels = 0.5f`, so the `DeadzonePx` value in the config (and
+  its menu slider) never applied and the loop had no stop distance to settle in.
+  It now honours `cfg.DeadzonePx` (0.3 px floor, 8 px ceiling, 0.5 px when the
+  slider sits at its 0 default).
+- **Serial devices were fed a 1 kHz stream.** `intervalMs` came from
+  `cfg.ABCurvesRenderer ? 1 : 6` and `DeviceSession` woke every 1 ms, but the
+  Makcu outbox coalesces movement (`MakcuQueue.h`, last command wins) while the
+  planner books dropped steps as sent. The interval now has a 3 ms floor on
+  Makcu / Kmbox USB and `abFastWake` is off for them.
+- **The ABCurves renderer could emit more than the tick planned**, which flipped
+  the error sign and closed an orbit. Output is clamped to 125 % of the planned
+  step.
+
+New `[Aim] dx= dy= tgt= bone= vp= dev= kind= dz= gain=` trace every 200 ms via
+`VeoxDiag` makes the failure measurable in a release build instead of guessed.
+
 ## 2026-12-18 (radar "IN MENU" fix)
 
 ### Local-player chain and reachability of the failure

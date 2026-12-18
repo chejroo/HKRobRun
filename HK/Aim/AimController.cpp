@@ -3017,6 +3017,22 @@ void Tick()
     const float dy = bestScreen.y - centerY;
     dbg.dx = dx;
     dbg.dy = dy;
+    {
+        // Release-visible aim trace: DLOG is a no-op in a release build, so a
+        // circling crosshair left no evidence at all. One line per 200 ms is
+        // enough to tell a rotating error vector (orbit) from a sign flip
+        // (overshoot) and to see which projection source fed it.
+        static std::uint64_t aimTraceTick = 0;
+        const std::uint64_t traceNow = GetTickCount64();
+        if (aimTraceTick == 0 || traceNow - aimTraceTick >= 200) {
+            aimTraceTick = traceNow;
+            const auto hard = Base::Hardware::Session().GetStatus();
+            VeoxDiag("[Aim] dx=%.1f dy=%.1f tgt=%d bone=%d vp=%s dev=%d kind=%d dz=%.2f gain=%.2f",
+                dx, dy, best.id, best.boneIndex,
+                RobRunReader::GetViewProjectionSource(), int(hard.state), int(hard.kind),
+                cfg.DeadzonePx, cfg.HardwareGain);
+        }
+    }
 
     // Target angles are measured from the camera, not the local player: the
     // camera is what actually has to turn.
@@ -3398,7 +3414,13 @@ void Tick()
     settings.abcurvesScale = std::clamp(cfg.ABCurvesScale, 0.25f, 4.f);
     settings.abcurvesSeed = static_cast<std::uint64_t>((std::max)(0, cfg.ABCurvesSeed));
     settings.countsPerPixelX = settings.countsPerPixelY = 1.f;
-    settings.deadzonePixels = 0.5f;
+    // The menu slider used to be dead weight: the planner always ran with a
+    // hardcoded 0.5 px stop distance, so a target under ~1 px was never reached
+    // and the loop kept pumping (visible as the crosshair circling the head).
+    // Honour the config, keep a sane floor when the slider sits at its 0 default.
+    settings.deadzonePixels = cfg.DeadzonePx > 0.f
+        ? std::clamp(cfg.DeadzonePx, 0.3f, 8.f)
+        : 0.5f;
 
     // TASK 4: translate the angular-velocity cap into the planner's counts/s
     // ceiling so every emitter honours one shared limit. deg/s -> px/s via the
@@ -3513,7 +3535,15 @@ void Tick()
     intent.target = motionTarget;
     intent.observation = ++g_observation;
     intent.error = true;
-    intent.intervalMs = cfg.ABCurvesRenderer ? 1 : 6;
+    // Serial devices (Makcu CDC, Kmbox B+ ASCII) cannot absorb a 1 kHz stream:
+    // their outbox coalesces movement (last command wins), so at 1 ms most of
+    // the planned steps are dropped while the planner still books them as sent.
+    // Widen the interval for those so each step actually reaches the wire.
+    int intervalMs = cfg.ABCurvesRenderer ? 1 : 6;
+    const bool slowLink = hardwareKind == Base::Hardware::DeviceKind::Makcu ||
+        hardwareKind == Base::Hardware::DeviceKind::KmboxUsb;
+    if (slowLink && intervalMs < 3) intervalMs = 3;
+    intent.intervalMs = intervalMs;
     intent.stickScale = std::clamp(cfg.ControllerStickScale, 10.f, 500.f);
     intent.expires = Base::Hardware::Clock::now() + std::chrono::milliseconds(50);
     if (Base::Hardware::Session().Submit(Base::Hardware::Source::Aim, intent)) {

@@ -239,6 +239,12 @@ self-healing, not derivable from the dump.
 
 ## Open items
 
+0a. **Aim orbits the target** — deadzone from config (was hardcoded 0.5 px),
+   3 ms interval floor on serial devices (1 kHz stream was coalesced away by the
+   Makcu outbox), and a 125 % ceiling on the ABCurves renderer emission. A 200 ms
+   `[Aim]` trace (dx/dy/vp/dev/kind/dz/gain) now lands in `hk-diag.log`; if the
+   orbit survives, read that line first — a rotating dx/dy with `vp=native`
+   means the projection, not the gain.
 0. **Web radar IN MENU in-match** — `inMatch` is derived from `local.valid`
    (`localPosition.IsZero()`), so the local chain is the whole symptom. Two
    defects fixed: the local look-direction read skipped the
