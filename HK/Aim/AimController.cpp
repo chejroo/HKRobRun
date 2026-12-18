@@ -3207,8 +3207,15 @@ void Tick()
                         const double errY = (static_cast<double>(dPitch) / Base::ABCurves::kCommonRadiansPerCount) * abScale;
                         const double abDt = static_cast<double>(std::clamp(dtSec * speedMul, 0.001f, 0.05f));
                         const auto abDelta = g_memAbPlanner.StepTowardError(errX, errY, abDt);
-                        stepYaw = static_cast<float>((abDelta.dx * Base::ABCurves::kCommonRadiansPerCount) / abScale) + g_carryYaw;
-                        stepPitch = static_cast<float>((abDelta.dy * Base::ABCurves::kCommonRadiansPerCount) / abScale) + g_carryPitch;
+                        float abYaw = static_cast<float>((abDelta.dx * Base::ABCurves::kCommonRadiansPerCount) / abScale);
+                        float abPitch = static_cast<float>((abDelta.dy * Base::ABCurves::kCommonRadiansPerCount) / abScale);
+                        // A momentum-carrying stream must not travel past the
+                        // remaining angular error on an axis, or the corrected
+                        // error flips sign and the aim circles the bone.
+                        abYaw = std::clamp(abYaw, -std::fabs(dYaw), std::fabs(dYaw));
+                        abPitch = std::clamp(abPitch, -std::fabs(dPitch), std::fabs(dPitch));
+                        stepYaw = abYaw + g_carryYaw;
+                        stepPitch = abPitch + g_carryPitch;
                     } else {
                         // EMA (0): exponential convergence (or fallback if weights missing)
                         stepYaw = dYaw * gain + g_carryYaw;
@@ -3385,6 +3392,10 @@ void Tick()
                 static_cast<double>(std::clamp(dt * settings.bezierSpeed, 0.001f, 0.05f)));
             step.x = static_cast<float>(abDelta.dx / abScale);
             step.y = static_cast<float>(-abDelta.dy / abScale);
+            // Same momentum clamp as the device path: never move past the
+            // remaining error, otherwise the stream overshoots and orbits.
+            step.x = std::clamp(step.x, -std::fabs(dx), std::fabs(dx));
+            step.y = std::clamp(step.y, -std::fabs(dy), std::fabs(dy));
         } else {
             step = Base::AimMotion::StepWithCurve(
                 g_cursorCurve, motionTarget, { dx, dy }, settings, dt);

@@ -351,12 +351,26 @@ struct DeviceSession::Impl {
                                 static_cast<double>(std::clamp(dt * speedMul, 0.001f, 0.05f)));
                             stepVec.x = static_cast<float>(abDelta.dx / abScale);
                             stepVec.y = static_cast<float>(-abDelta.dy / abScale);
+                            // The stream carries its own velocity while `remaining`
+                            // is refreshed from a frame-lagged observation, so an
+                            // unclamped step flies past the bone, the error flips
+                            // sign and the crosshair orbits the target. Never emit
+                            // more than what is left to travel on either axis.
+                            const float roomX = std::fabs(motion[i].remaining.x * in.settings.countsPerPixelX);
+                            const float roomY = std::fabs(motion[i].remaining.y * in.settings.countsPerPixelY);
+                            stepVec.x = std::clamp(stepVec.x, -roomX, roomX);
+                            stepVec.y = std::clamp(stepVec.y, -roomY, roomY);
                             const float outLen = std::hypot(stepVec.x, stepVec.y);
                             const float cap = (std::max)(0.f, in.settings.maxCountsPerSecond) * dt;
                             if (outLen > cap && outLen > 0.f) {
                                 stepVec.x *= cap / outLen;
                                 stepVec.y *= cap / outLen;
                             }
+                        } else {
+                            // Inside the deadzone: drop the stream so the next
+                            // approach starts from rest instead of resuming a
+                            // stale velocity (abTarget 0 forces a fresh seed).
+                            abTargets[i] = 0;
                         }
                     } else {
                         stepVec = AimMotion::StepWithCurve(motion[i].curve, motion[i].target,

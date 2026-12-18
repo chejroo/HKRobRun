@@ -2,7 +2,12 @@
 
 ## 2026-12-18
 
-### Aim: ABCurves as the profile default
+### Aim: ABCurves no longer orbits the target
+- **Fixed the circling crosshair after the ABCurves default:** the planner keeps its own velocity while the residual error is refreshed from a frame-lagged observation, so the emitted step flew past the bone, the sign flipped and the next tick drove it back. Every emitter (device scheduler, cursor fallback, memory write path) now clamps the step per axis to what is still left to travel, and the device path drops the stream once the residual sits inside the deadzone.
+- `ABCurvesScale` is documented as a sensitivity mapping, not a speed knob; the clamp keeps a mis-scaled value from turning into an orbit.
+- The same snapshot was extracted into `github.com/chejroo/aimbotti` with documented invariants and a roadmap, so the aim path can be improved outside this repo.
+
+
 - The `soloaim` profile (and the active `default`) now uses `SmoothAlgorithm=ABCurves` with the `ABCurves Packet Renderer` on (1 kHz HID bursts), `ABCurves Scale` 1.0, `Curve Speed` 1.1 and a random seed per target — the author's guide configuration, which produces natural mouse motion instead of a plain interpolation.
 - The profile script warns when `abcurves_continuous.bin` is missing next to the application, since the planner then silently falls back to Bezier.
 - `tools/remote-config-soloaim.ps1` ships its payload as a temp file over `scp`; the profile outgrew the command-line limit for `-EncodedCommand`.
