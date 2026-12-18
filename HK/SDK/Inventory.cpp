@@ -351,15 +351,21 @@ bool Read(std::uintptr_t battleModel, std::uintptr_t localCharacterModel,
     if (RobRunMemory::ReadBytesFresh(localCharacterModel + rr::BattleCharacterModel::RobberInventoryCost,
             &costModel, sizeof(costModel)) &&
         Il2Cpp::IsClass(costModel, "RobberInventoryCostModel") &&
-        RobRunMemory::ReadBytesFresh(costModel + rr::RobberInventoryCostModel::CharacterInventory,
+        RobRunMemory::ReadBytesFresh(costModel + rr::RobberInventoryCostModel::CharacterEquip,
             costs, sizeof(costs))) {
-        out.inventoryTotalValue = costs[0];
-        out.vehicleTotalValue = costs[1];
-        out.equipValue = costs[2];
-        out.inventoryCashValue = costs[3];
-        out.inventoryItemsValue = costs[4];
-        out.bagValuesValid = costs[0] >= 0 && costs[3] >= 0 && costs[4] >= 0 &&
-            (costs[0] > 0 || costs[3] > 0 || costs[4] > 0);
+        // 2026-12-18 layout is five contiguous int32 starting at CharacterEquip:
+        // equip, character cash, character items, vehicle cash, vehicle items.
+        // The per-container aggregates were removed by the patch and are summed
+        // here so the bag value keeps its previous meaning.
+        const std::int32_t characterCash = costs[1];
+        const std::int32_t characterItems = costs[2];
+        out.equipValue = costs[0];
+        out.inventoryCashValue = characterCash;
+        out.inventoryItemsValue = characterItems;
+        out.inventoryTotalValue = characterCash + characterItems;
+        out.vehicleTotalValue = costs[3] + costs[4];
+        out.bagValuesValid = costs[0] >= 0 && characterCash >= 0 && characterItems >= 0 &&
+            (costs[0] > 0 || characterCash > 0 || characterItems > 0);
         bagStats.cost = out.bagValuesValid ? "populated" : "zero or invalid";
     }
 

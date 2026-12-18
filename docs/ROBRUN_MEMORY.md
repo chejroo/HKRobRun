@@ -15,18 +15,20 @@ pointer, class identity, field offset and finite value before use.
 | Item | Value |
 | --- | --- |
 | Process | `ROB RUN.exe` |
-| Game build ID | Steam build `27148287` (installed files observed 2026-12-04) |
+| Game build ID | Steam build `27148287` (installed files observed 2026-12-04), re-pinned 2026-12-18 for the Cinemachine 3.1 patch |
 | Code module | `GameAssembly.dll` |
-| GameAssembly PE TimeDateStamp | `0x6B12E2A6` |
-| GameAssembly PE SizeOfImage | `0x09064000` |
-| GameAssembly SHA-256 | `31b8ae3934afb20fdbc4d384633b746a7b7661c3c95eb72eb41b69321128ffcac` |
-| UnityPlayer PE TimeDateStamp | `0x6AF4D650` |
-| UnityPlayer PE SizeOfImage | `0x02470000` |
+| GameAssembly PE TimeDateStamp | `0x6B12E2A6` (STALE - pending re-measure) |
+| GameAssembly PE SizeOfImage | `0x09064000` (STALE - pending re-measure) |
+| GameAssembly SHA-256 | `31b8ae3934afb20fdbc4d384633b746a7b7661c3c95eb72eb41b69321128ffcac` (STALE - pending re-measure) |
+| UnityPlayer PE TimeDateStamp | `0x6AF4D650` (STALE - pending re-measure) |
+| UnityPlayer PE SizeOfImage | `0x02470000` (STALE - pending re-measure) |
 
-The PE fingerprint was read from the installed files. Dump7's TypeInfo pointers
-and declaration offsets were compared with the current source and Dump5.
-Runtime behavior has not been live-verified. The UnityPlayer fingerprint is
-unchanged from the preceding 2026-12-02 snapshot.
+The 2026-12-18 patch changed `GameAssembly.dll` (Cinemachine 3.1, TypeInfo
+table moved into `0x74xxxxxx`, `Game`/`GameModel` field insertions,
+`RobberInventoryCostModel` cash/items split). `UnityPlayer.dll` stays on the
+Dec 2 build, so the GOM / reflector RVAs are unchanged. Until the PE
+fingerprint is re-measured the pure-read gate stays engaged - see
+[the issue note](issues/2026-12-18-patch-offsets.md).
 
 Offsets below are specific to this build. Native pointers, module bases and
 object addresses must be resolved per session.
@@ -140,10 +142,13 @@ Implementation: `RobRunMemory::ReadDictInt`, `ReadDictRef`, `ReadList`,
 | --- | --- |
 | `UnityPlayer.dll +0x2277BB8` | `GameObjectManager*` (same UnityPlayer binary) |
 | `Game.Game +0x20` | active updater `List<reference>` |
-| `Game.Game +0xD0` | `BuiltInModel*` |
-| `Game.Game +0xD8` | `Game.GameModel*` |
-| `Game.Game +0xE0` | `PaymentsProcessor*` |
+| `Game.Game +0xD0` | `ScreensUpdater*` (2026-12-18 insertion, validated fast path) |
+| `Game.Game +0xD8` | `BuiltInModel*` (shifted with the insertion) |
+| `Game.Game +0xE0` | `Game.GameModel*` (was `+0xD8`) |
+| `Game.Game +0xE8` | `PaymentsProcessor*` (shifted with the insertion) |
 | `Game.GameModel +0x10` | `Game.Battle.BattleModel*` |
+| `Game.GameModel +0x38` | `GlobalModel*` (was `+0x30`, `RegionUserBanModel` inserted) |
+| `GlobalModel +0x3A8` | `EosGlobalModel*` (was `+0x3A0`) |
 | `BattleModel +0x518` | `WorldEntitiesModel*` (current offset set) |
 | `BattleEntitiesModel +0x60` | `WorldEntitiesModel*` fallback |
 | `BattleModel +0x60` | `WorldEntitiesModel*` legacy fallback |
@@ -267,6 +272,11 @@ The dictionary value is the slot model. Its nickname is a direct string; the
 clan tag and public id are wrappers on the data object. `slotData + 0x38` is
 `EOSProductUserId`, not the clan tag.
 
+2026-12-18 removed `MeleeAttackSurfaceHit` from the replicated public data, so
+the wrapper nickname on `BattleCharacterPublicData` moved `+0x50` -> `+0x48`.
+The direct slot-model nickname at `+0x20` did not move; the reader keeps using
+it first and only falls back to the `<Nickname>k__BackingField` metadata lookup.
+
 Older sessions exposed `BattleCharacterSlotData` as the dictionary value:
 
 ```text
@@ -322,7 +332,8 @@ Implementation: `Il2Cpp::ReadPrimitiveBool`.
 | `BattleCameraModel +0x54` | up `V3` |
 | `BattleCameraModel +0x60` | `float distance` / end of camera block |
 
-Cinemachine:
+Cinemachine (3.1 since 2026-12-18 - `m_CameraState` is an inline struct at
+`+0x90`, not a property at `+0xB0`):
 
 ```text
 CinemachineCore class +0xB8 -> static_fields
@@ -333,7 +344,16 @@ Enumerate and validate Cinemachine.CinemachineBrain instances.
 
 | Address / field | Value |
 | --- | --- |
-| `CinemachineBrain +0xB0` | active vertical FOV in degrees |
+| `CinemachineBrain +0x90` | inline `CameraState` (`m_CameraState`) |
+| `CameraState +0x00` | `Lens.FieldOfView`, float, active vertical FOV in degrees |
+| `CameraState +0x10` | `Lens.Dutch` |
+| `CameraState +0x70` | `RawPosition`, `Vector3` |
+| `CameraState +0x7C` | `RawOrientation`, quaternion |
+| `CameraState +0xA0` | `PositionCorrection`, `Vector3` |
+| `CameraState +0xAC` | `OrientationCorrection`, quaternion |
+
+`BrainFov` is `BrainCameraState + 0x00`; reading the old `+0xB0` on 3.1 hits
+`PositionCorrection` and yields a plausible-looking but wrong FOV.
 
 ```text
 HorizontalFOV = 2*atan(tan(VerticalFOV*pi/360)*aspect)*180/pi
@@ -786,6 +806,14 @@ bad pointer.
 Additional dictionaries exist at `+0x10` through `+0x8D0`; the commonly used
 ones are exposed in `rr::WorldEntitiesModel`.
 
+2026-12-18 added `_plotKinematicObjectsControllerIds` / `Keys` and pushed the
+dictionaries after them by `+0x10`; the report pins `SecurityAlarmBuildings`
+`0x7F8` (was `0x7E8`) and `RouletteModels` `0x488` (was `0x478`). The report
+numbering and the table above do not line up (`_barterTraders` is `0x460`
+there, `BarterTraders` is `0x8A8` here), so the consumed entries above were
+left untouched and the tail still needs a fresh dump - see
+[the issue note](issues/2026-12-18-patch-offsets.md).
+
 | Address / field | Value |
 | --- | --- |
 | `ContainerModel +0x18` | `LocationContainerDescription*` |
@@ -940,8 +968,9 @@ dereferences to a table of printable `Il2CppClass` pointers, the resolver scans
 48 63 C8 48 8B 05 ?? ?? ?? ?? 48 8B 04 C8 C3
 ```
 
-The signature occurs once in the installed Steam build 27148287 and resolves
-to `0x86BAEE0` (static scan; runtime table validation is still required). The
+The signature occurred once in build 27148287 and resolved to `0x86BAEE0`; that
+slot is STALE since 2026-12-18 and will be re-derived by the same scan on the
+current binary (static scan; runtime table validation is still required). The
 scan is chunked (1 MiB), cached for the session, and only runs when the candidate
 fails validation. `RobRunReader` then falls back to
 `FindClassByName("BattleModel")` / `FindClassByName("BattleEntitiesUpdater")`
@@ -970,23 +999,31 @@ attach. That fallback is rate-limited to one attempt every three seconds.
 | `Cinemachine.CinemachineCore` | 29699 |
 
 The active `rr::ClassIndex` entries above follow Dump7's current TypeDef
-indices. The lookup validates each resolved pointer by class name.
+indices. The lookup validates each resolved pointer by class name. Every index
+is STALE since 2026-12-18 (insertions shift the metadata TypeDef order); a wrong
+index simply fails the name check.
 
 ## TypeInfo pointer RVAs
 
-`GameAssembly.dll + RVA` points to the `Il2CppClass*` slot. Dump7 confirms
-these current entries used by the reader:
+`GameAssembly.dll + RVA` points to the `Il2CppClass*` slot. The table below is
+the 2026-12-10 state; the 2026-12-18 patch moved every entry into the
+`0x74xxxxxx` band and only `GameModel` and `WorldEntitiesModel` are re-pinned:
 
 | Type | RVA |
 | --- | --- |
-| `Game.Game` | `0x81D4608` |
-| `Game.Battle.BattleModel` | `0x8265610` |
-| `Game.Battle.BattleEntitiesUpdater` | `0x8261D30` |
-| `Cinemachine.CinemachineCore` | `0x81F00C8` |
-| `BattleCameraModel` | `0x8258130` |
-| `WorldEntitiesModel` | `0x8247188` |
-| `BattleCharacterModel` | `0x825BEF0` |
-| `GameModels` | `0x81D5768` |
+| `Game.Game` | `0x81D4608` (STALE) |
+| `Game.Battle.BattleModel` | `0x8265610` (STALE) |
+| `Game.Battle.BattleEntitiesUpdater` | `0x8261D30` (STALE) |
+| `Cinemachine.CinemachineCore` | `0x81F00C8` (STALE) |
+| `BattleCameraModel` | `0x823B900` (STALE) |
+| `WorldEntitiesModel` | `0x74D4688` (2026-12-18) |
+| `BattleCharacterModel` | `0x823F6B0` (STALE) |
+| `GameModel` | `0x74B1C68` (2026-12-18) |
+| `GameModels` | `0x81B95E8` (STALE) |
+
+A stale slot resolves to a non-class pointer; every consumer validates the
+resulting class name and drops to `FindClassByName` / the AOB class-table scan,
+so the degradation is a slower attach, not a mis-read.
 
 Dump7 did not change the house owner field layout from Dump5: `PlotData`
 owner ID is `+0x28`; `PlotSlotModel._commonPartData` is `+0x30`; and

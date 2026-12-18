@@ -3286,9 +3286,23 @@ static std::uintptr_t ReadStaticObject(const char* className, std::uintptr_t cla
     return fields ? RobRunMemory::ReadPtr(fields) : 0;
 }
 
+// 2026-12-18 moved the environment presets class to
+// Models.References.EnvironmentPreset. The pinned TypeInfo slot is stale, so the
+// by-name resolver is tried for both the new and the legacy name before the
+// caller gives up on the money rules.
+static std::uintptr_t ReadStaticObjectByName(const char* className)
+{
+    const auto klass = Il2Cpp::FindClassByName(className);
+    if (!klass) return 0;
+    const auto fields = Il2Cpp::StaticFields(klass);
+    return fields ? RobRunMemory::ReadPtr(fields) : 0;
+}
+
 static bool ReadMoneyRules(MoneyRules& rules)
 {
-    const auto presets = ReadStaticObject("EnvironmentPresetsDescription", rr::TypeInfo::EnvironmentPresets);
+    auto presets = ReadStaticObject("EnvironmentPresetsDescription", rr::TypeInfo::EnvironmentPresets);
+    if (!presets) presets = ReadStaticObjectByName("EnvironmentPreset");
+    if (!presets) presets = ReadStaticObjectByName("EnvironmentPresetsDescription");
     const auto references = ReadStaticObject("GameModels", rr::TypeInfo::GameModels);
     if (!presets || !Il2Cpp::IsClass(references, "References")) return false;
     std::uintptr_t environment = 0, preset = 0, config = 0, bonuses = 0;

@@ -13,6 +13,8 @@ namespace RobRunCamera {
 
 static std::atomic<std::uintptr_t> gaBase{ 0 };
 static std::atomic<std::uintptr_t> g_cachedBrain{ 0 };
+static std::atomic<std::uintptr_t> g_cachedCoreKlass{ 0 };
+static std::atomic<std::uint64_t> g_coreKlassLookupMs{ 0 };
 
 struct ManagedPhysCache {
     std::uintptr_t va = 0;
@@ -88,6 +90,8 @@ void Init(std::uintptr_t gameAssemblyBase)
 {
     gaBase.store(gameAssemblyBase, std::memory_order_release);
     g_cachedBrain.store(0, std::memory_order_release);
+    g_cachedCoreKlass.store(0, std::memory_order_release);
+    g_coreKlassLookupMs.store(0, std::memory_order_release);
     g_cachedFov = 0.f;
     g_cachedFovStampMs = 0;
     {
@@ -113,12 +117,25 @@ float ReadCinemachineFov()
         g_cachedBrain.store(0, std::memory_order_release);
     }
 
+    // 2026-12-18: both the TypeInfo slot and the TypeDef index are stale on the
+    // Cinemachine 3.1 build, so the by-name resolver is the only path that can
+    // still find the class. It is rate-limited and cached for the session.
     const std::uintptr_t typeInfoClass = ReadPtr(
         gaBase.load(std::memory_order_acquire) + rr::TypeInfo::CinemachineCore);
-    const std::uintptr_t klass = typeInfoClass > 0x10000 &&
+    std::uintptr_t klass = typeInfoClass > 0x10000 &&
         Il2Cpp::ClassNameOfClass(typeInfoClass) == "CinemachineCore"
         ? typeInfoClass
-        : Il2Cpp::GetClassByIndex(rr::ClassIndex::CinemachineCore);
+        : g_cachedCoreKlass.load(std::memory_order_acquire);
+    if (!klass) klass = Il2Cpp::GetClassByIndex(rr::ClassIndex::CinemachineCore);
+    if (!klass) {
+        const std::uint64_t nowMs = GetTickCount64();
+        const std::uint64_t lastMs = g_coreKlassLookupMs.load(std::memory_order_acquire);
+        if (lastMs == 0 || (nowMs - lastMs) >= 3000) {
+            g_coreKlassLookupMs.store(nowMs, std::memory_order_release);
+            klass = Il2Cpp::FindClassByName("CinemachineCore");
+            if (klass) g_cachedCoreKlass.store(klass, std::memory_order_release);
+        }
+    }
     if (!klass) return 0.f;
 
     const std::uintptr_t statics = Il2Cpp::StaticFields(klass);

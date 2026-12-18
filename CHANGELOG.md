@@ -2,6 +2,14 @@
 
 ## 2026-12-18
 
+### Offsets: Cinemachine 3.1 patch (reported, not yet measured)
+- **Cinemachine 3.1 re-pin:** `CinemachineBrain.m_CameraState` is an inline `CameraState` at `+0x90` (was the property at `+0xB0`); `BrainFov` now reads `CameraState + 0x00` (`Lens.FieldOfView`) and the rest of the struct (`Dutch` `+0x10`, `RawPosition` `+0x70`, `RawOrientation` `+0x7C`, corrections `+0xA0`/`+0xAC`) is exposed as `rr::CameraState`. Reading the old `+0xB0` would have fed `PositionCorrection` into the projection as a FOV.
+- **Root shift:** `Game.GameModel` `0xD8` -> `0xE0` with a new `_screensUpdater` at `0xD0` (`BuiltInModel`/`PaymentsProcessor` follow at `0xD8`/`0xE8`), `GameModel.GlobalModel` `0x30` -> `0x38` and `GlobalModel.EosGlobalModel` `0x3A0` -> `0x3A8` for the inserted `RegionUserBanModel`. `FindScreensUpdater` uses the new field as a validated fast path and keeps the active-updater walk as fallback.
+- **Cost model split:** `RobberInventoryCostModel` lost its two container aggregates; `Inventory::ReadBag` reads the new five-int block from `CharacterEquip` and re-derives inventory/vehicle totals as `cash + items`, so the bag value keeps its meaning.
+- **Other re-pins:** `BattleCharacterPublicData.Nickname` `0x50` -> `0x48`, `BattleScreenContent.RevealViewDescriptions` `0x540` -> `0x548` and `Scene` `0x578` -> `0x580`, `StartGameScreenUpdater._battleUpdaters` `0xB8` -> `0xA0`, `References.InventoryItemDescriptions` `0x658` -> `0x670`. `ReadMoneyRules` also accepts the renamed `Models.References.EnvironmentPreset` class.
+- **TypeInfo:** the whole table moved into `0x74xxxxxx`; only `GameModel` (`0x74B1C68`) and `WorldEntitiesModel` (`0x74D4688`) are re-pinned. Every other slot, `ClassTable::Slot`, `ClassIndex` and `AccessorRva` are marked STALE - all of them are name-validated or self-healing, so they cost resolution speed only.
+- **PE fingerprint is open:** the 2026-12-10 pins no longer match, so the pure-read gate stays engaged (memory aim writes off) until `tools/fingerprint/read_build_fingerprint.ps1` is run on the gaming PC. Details and the remaining open points in `docs/issues/2026-12-18-patch-offsets.md`.
+
 ### Aim: stable lock with several enemies in the cone
 - **Fixed the aim thrashing between two neighbours (no shots landing):** three causes.
 

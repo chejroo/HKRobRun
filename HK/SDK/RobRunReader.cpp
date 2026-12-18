@@ -3753,6 +3753,14 @@ static_assert(offsetof(ScreensDictionaryEntry, updater) == rr::ScreensUpdater::E
 
 std::uintptr_t FindScreensUpdater(std::uintptr_t game)
 {
+    // 2026-12-18 exposes the instance directly on the Game root. The field only
+    // carries a live object while the screen stack runs, so the active-updater
+    // walk stays as the fallback.
+    if (game > 0x10000) {
+        const auto screens = ReadPtrFresh(game + rr::Game::ScreensUpdater);
+        if (LootObjectClass(screens) == "ScreensUpdater")
+            return screens;
+    }
     std::vector<std::uintptr_t> updaters;
     if (!RobRunMemory::ReadListFresh(ReadPtrFresh(game + rr::Game::ActiveUpdaters), updaters, 512))
         return 0;

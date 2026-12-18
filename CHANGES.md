@@ -200,10 +200,31 @@ Objaw z gry: kucający cel = pudła, każda bliska walka przegrana.
 
 Brak zmian w torze zapisów: eskalacja wybiera tylko inny punkt kości.
 
+## TASK 13 — offsets-20261218 (Cinemachine 3.1 patch)
+
+Patch report only, nothing live-measured. Cinemachine 3.1 moves
+`CinemachineBrain.m_CameraState` to `+0x90` as an inline struct, so `BrainFov`
+now points at `CameraState + 0x00` (`Lens.FieldOfView`) and a `rr::CameraState`
+layout block was added. `Game.GameModel` -> `0xE0` (`_screensUpdater` at `0xD0`,
+used as a validated fast path in `FindScreensUpdater`), `GlobalModel` -> `0x38`,
+`EosGlobalModel` -> `0x3A8`, `BattleCharacterPublicData.Nickname` -> `0x48`,
+`References.InventoryItemDescriptions` -> `0x670`, `BattleScreenContent`
+`RevealViewDescriptions`/`Scene` -> `0x548`/`0x580`,
+`StartGameScreenUpdater._battleUpdaters` -> `0xA0`. `RobberInventoryCostModel`
+lost both container aggregates; `Inventory::ReadBag` reads the new five-int
+block and re-derives the totals as cash + items. Only `TypeInfo::GameModel` and
+`TypeInfo::WorldEntitiesModel` were re-pinned (`0x74B1C68` / `0x74D4688`); the
+rest of the TypeInfo table, `ClassTable::Slot`, `ClassIndex` and `AccessorRva`
+are marked STALE and rely on the existing name validation / AOB fallbacks.
+`ReadMoneyRules` accepts the renamed `Models.References.EnvironmentPreset`
+class. PE fingerprints stay STALE, so the pure-read gate remains engaged.
+
+Notes: `docs/issues/2026-12-18-patch-offsets.md`; changelog: `CHANGELOG.md`.
+
 ## Open items
 
 1. **Measured build fingerprints** — PE timestamp / SizeOfImage / SHA-256 of
-   GameAssembly.dll and UnityPlayer.dll for the 2026-12-10 build are still
+   GameAssembly.dll and UnityPlayer.dll for the **2026-12-18** build are still
    STALE markers in `RobRunSDK.h`. Run
    `tools/fingerprint/read_build_fingerprint.ps1` on the gaming PC and fill
    the marked constants (follow-up commit; pure-read gate keys off them).

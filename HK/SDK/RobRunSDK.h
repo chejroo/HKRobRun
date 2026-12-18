@@ -2,7 +2,8 @@
 #include <cstdint>
 
 // ============================================================
-// ROB RUN - installed build observed 2026-12-04 (Steam build 27148287)
+// ROB RUN - installed build observed 2026-12-04 (Steam build 27148287),
+// re-pinned 2026-12-18 for the Cinemachine 3.1 patch.
 //
 // Canonical memory reference for the supported build. Every offset in this
 // header is tied to the PE fingerprint below. If the game updates, re-verify
@@ -15,11 +16,15 @@
 
 namespace rr {
 
-// Build identification for the 2026-12-10 game patch. The four shifted
-// TypeInfo RVAs above are applied; the PE fingerprints below are STALE until
+// Build identification for the 2026-12-18 game patch. That patch moved
+// Cinemachine to 3.1 (CameraState moved into CinemachineBrain+0x90) and shifted
+// the whole IL2CPP TypeInfo table into the 0x74xxxxxx range; only the two
+// TypeInfo entries named in the patch report are re-pinned, every remaining
+// slot below is STALE. PE fingerprints are STALE as well and must be
 // re-measured on the gaming PC with tools/fingerprint/read_build_fingerprint.ps1
-// (do NOT invent values - see docs/issues on the fingerprint workflow).
-inline constexpr const char* kBuild = "2026-12-10 (post-patch, TypeInfo 0x823B900 set, fingerprint pending re-measure)";
+// before the pure-read gate is trusted again (do NOT invent values - see
+// docs/issues/2026-12-18-patch-offsets.md).
+inline constexpr const char* kBuild = "2026-12-18 (post-patch, Cinemachine 3.1, two TypeInfo entries re-pinned, rest STALE, fingerprint pending re-measure)";
 inline constexpr std::uint32_t kPeTimestamp = 0x6B12E2A6u;         // STALE (27148287) - pending re-measure
 inline constexpr std::uint32_t kPeSizeOfImage = 0x09064000u;       // STALE (27148287) - pending re-measure
 inline constexpr const char* kGameAssemblySha256 =
@@ -34,8 +39,10 @@ inline constexpr const wchar_t* kUnityModule = L"UnityPlayer.dll";
 // Module-relative metadata slots
 // ------------------------------------------------------------------
 namespace ClassTable {
-// Signature-derived from the installed Steam build 27148287. The resolver
-// validates this candidate and scans the accessor signature if it differs.
+// STALE since 2026-12-18: GameAssembly RVAs shifted with the patch. The
+// resolver validates this candidate and scans the accessor signature when it
+// no longer yields a printable class table, so a stale value only costs one
+// scan per session.
 inline constexpr std::uintptr_t Slot = 0x86BAEE0;
 // Not consumed by the overlay. Retained from the previous build and not
 // re-verified; the resolver above is the only metadata slot in use.
@@ -44,6 +51,9 @@ inline constexpr std::uintptr_t MetadataHeaderSlot = 0x8625550;
 
 // Loaded class indices are capture-specific. They are useful as a fast path,
 // but every resolved pointer must still be validated by class identity.
+// STALE since 2026-12-18 (TypeDef indices move with every insertion into the
+// metadata); a wrong index fails the name validation and drops to the by-name
+// resolver, it does not mis-identify a class.
 namespace ClassIndex {
 inline constexpr int BattleCharacterModel       = 4321;
 inline constexpr int CharacterTransformModel    = 3437;
@@ -147,18 +157,27 @@ inline constexpr std::int32_t entry_allocated_min = -1;
 // ------------------------------------------------------------------
 namespace Game {
 inline constexpr std::uintptr_t ActiveUpdaters = 0x20; // List<reference>
-inline constexpr std::uintptr_t BuiltInModel   = 0xD0;
-inline constexpr std::uintptr_t GameModel      = 0xD8;
-inline constexpr std::uintptr_t PaymentsProcessor = 0xE0;
+// 2026-12-18: _screensUpdater was inserted between ActiveUpdaters and
+// BuiltInModel, so every later root moved by +0x8. _screensUpdater is a
+// validated fast path only - FindScreensUpdater still walks ActiveUpdaters
+// when the field does not yield a ScreensUpdater instance.
+inline constexpr std::uintptr_t ScreensUpdater = 0xD0;
+inline constexpr std::uintptr_t BuiltInModel   = 0xD8; // shifted with the insertion
+inline constexpr std::uintptr_t GameModel      = 0xE0; // was 0xD8
+inline constexpr std::uintptr_t PaymentsProcessor = 0xE8; // shifted with the insertion
 }
 
 namespace GameModel {
 inline constexpr std::uintptr_t BattleModel = 0x10;
-inline constexpr std::uintptr_t GlobalModel = 0x30;
+// 2026-12-18: RegionUserBanModel was inserted at StartGameModel, so every
+// member declared from there down shifted by +0x8.
+inline constexpr std::uintptr_t GlobalModel = 0x38; // was 0x30
 }
 
 namespace GlobalModel {
 inline constexpr std::uintptr_t RealmInfoModel = 0x260;
+// 2026-12-18: +0x8 for the same insertion.
+inline constexpr std::uintptr_t EosGlobalModel = 0x3A8; // was 0x3A0
 }
 
 namespace RealmInfoModel {
@@ -317,6 +336,12 @@ namespace BattleCharacterSlotModel {
 inline constexpr std::uintptr_t _data       = 0x10;
 inline constexpr std::uintptr_t Description = 0x18;
 inline constexpr std::uintptr_t Nickname    = 0x20; // Il2CppString* directly
+}
+
+// Direct slot-model nickname above stays put; the wrapper on the replicated
+// public data moved because MeleeAttackSurfaceHit was dropped from the class.
+namespace BattleCharacterPublicData {
+inline constexpr std::uintptr_t Nickname    = 0x48; // was 0x50, Il2CppString* wrapper
 }
 
 namespace BattleCharacterSlotData {
@@ -596,7 +621,15 @@ inline constexpr std::uintptr_t Value = 0x10;
 }
 
 namespace BattleScreenContent {
-inline constexpr std::uintptr_t RevealViewDescriptions      = 0x540; // InventoryRevealViewDescriptions
+inline constexpr std::uintptr_t RevealViewDescriptions      = 0x548; // was 0x540, InventoryRevealViewDescriptions
+inline constexpr std::uintptr_t Scene                       = 0x580; // was 0x578
+}
+
+// StartGameScreenUpdater._battleUpdaters dropped from 0xB8 to 0xA0 (the battle
+// updater list lost its two preceding members). Not consumed by the reader yet;
+// pinned so the next consumer does not start from a stale number.
+namespace StartGameScreenUpdater {
+inline constexpr std::uintptr_t _battleUpdaters = 0xA0; // was 0xB8, List<IUpdater>
 }
 
 // Updater list chain:
@@ -698,12 +731,24 @@ inline constexpr float DefaultFovDeg        = 60.0f;
 }
 
 namespace Cinemachine {
-// CinemachineCore class -> static_fields(+0xB8) -> core instance at +0x08
+// Cinemachine 3.1 (2026-12-18 patch): Brain.m_CameraState moved from 0xB0 to
+// 0x90 and is now an inline CameraState struct as published by the package.
 inline constexpr std::uintptr_t CoreInstance          = 0x08;
 inline constexpr std::uintptr_t BrainList             = 0x10; // List<CinemachineBrain>
 inline constexpr std::uintptr_t BrainActiveCameraPrev = 0xA0; // Brain.mActiveCameraPreviousFrame
-inline constexpr std::uintptr_t BrainFov              = 0xB0; // vertical FOV degrees
-inline constexpr std::uintptr_t BrainStateLensFov     = 0xB0; // new offset set alias
+inline constexpr std::uintptr_t BrainCameraState      = 0x90; // Brain.m_CameraState (was 0xB0)
+inline constexpr std::uintptr_t BrainFov              = BrainCameraState + 0x00; // Lens.FieldOfView
+inline constexpr std::uintptr_t BrainStateLensFov     = BrainFov;               // new offset set alias
+}
+
+namespace CameraState {
+// Layout of the inline Cinemachine.CameraState at CinemachineBrain+0x90.
+inline constexpr std::uintptr_t LensFieldOfView       = 0x00; // float, Lens.FieldOfView
+inline constexpr std::uintptr_t LensDutch             = 0x10; // float, Lens.Dutch
+inline constexpr std::uintptr_t RawPosition           = 0x70; // Vector3
+inline constexpr std::uintptr_t RawOrientation        = 0x7C; // Quaternion
+inline constexpr std::uintptr_t PositionCorrection    = 0xA0; // Vector3
+inline constexpr std::uintptr_t OrientationCorrection = 0xAC; // Quaternion
 }
 
 namespace Fov {
@@ -801,7 +846,8 @@ inline constexpr std::uintptr_t StaticItemEnum = 0x00;
 inline constexpr std::uintptr_t StaticCash1    = 0xA0;
 // InventorySlot::get_Item indexes the live enum through GameModels' first
 // static field (References), then through the enum's backing List.
-inline constexpr std::uintptr_t ReferencesItemEnum = 0x658;
+// 2026-12-18: References.InventoryItemDescriptions moved 0x658 -> 0x670.
+inline constexpr std::uintptr_t ReferencesItemEnum = 0x670;
 inline constexpr std::uintptr_t EnumItemsList      = 0x10;
 }
 
@@ -896,6 +942,13 @@ inline constexpr std::uintptr_t BreachEntities             = 0x5A8;
 inline constexpr std::uintptr_t LocationDoors              = 0x690; // direct 0x210
 inline constexpr std::uintptr_t SafeDoorsRO                = 0x5C8;
 inline constexpr std::uintptr_t DefenseBlockPublicModels   = 0x6F8;
+// 2026-12-18 additions. The patch inserted
+// _plotKinematicObjectsControllerIds / Keys and pushed every later dictionary
+// by +0x10. The report names these two entries only; the tail of this
+// namespace (CargoSellers 0x858 and up) was not re-derived for that shift, so
+// treat both blocks as pending a fresh dump (docs/issues/2026-12-18-patch-offsets.md).
+inline constexpr std::uintptr_t RouletteModels            = 0x488;
+inline constexpr std::uintptr_t SecurityAlarmBuildings    = 0x7F8;
 }
 
 namespace DefenseBlockPublicModel {
@@ -1370,13 +1423,14 @@ inline constexpr std::uintptr_t Value = 0x18;
 }
 
 namespace RobberInventoryCostModel {
-inline constexpr std::uintptr_t CharacterInventory      = 0x10;
-inline constexpr std::uintptr_t VehicleInventory        = 0x14;
-inline constexpr std::uintptr_t CharacterEquip          = 0x18;
-inline constexpr std::uintptr_t CharacterInventoryCash  = 0x1C;
-inline constexpr std::uintptr_t CharacterInventoryItems = 0x20;
-inline constexpr std::uintptr_t VehicleInventoryCash    = 0x24;
-inline constexpr std::uintptr_t VehicleInventoryItems   = 0x28;
+// 2026-12-18: CharacterInventory and VehicleInventory were split into
+// Cash/Items; the two aggregate members are gone and the block is now five
+// contiguous int32 starting at +0x10 (see Inventory.cpp).
+inline constexpr std::uintptr_t CharacterEquip           = 0x10;
+inline constexpr std::uintptr_t CharacterInventoryCash   = 0x14;
+inline constexpr std::uintptr_t CharacterInventoryItems  = 0x18;
+inline constexpr std::uintptr_t VehicleInventoryCash     = 0x1C;
+inline constexpr std::uintptr_t VehicleInventoryItems    = 0x20;
 }
 
 namespace EquipSlotsModel {
@@ -1648,6 +1702,8 @@ inline constexpr std::uint32_t ReconnectRetryMs         = 2000;
 // ------------------------------------------------------------------
 // Verified accessor RVAs. These are useful for fingerprint checks; the
 // overlay reads memory directly and does not call into the game.
+// STALE since 2026-12-18 (GameAssembly shifted). Only VerifyAccessors() consumes
+// them and its result is advisory, so a stale block cannot break a read path.
 // ------------------------------------------------------------------
 namespace AccessorRva {
 inline constexpr std::uintptr_t LoadedClassTable = 0x6E7360;
@@ -1669,6 +1725,12 @@ inline constexpr std::uintptr_t TypeCode        = 0x73E360;
 // TypeInfo pointer RVAs from the current Dump7 script.json. Runtime class
 // identity checks guard their use. BattleModel and related entries remain
 // fallbacks for sessions where the Game root has not been located yet.
+//
+// 2026-12-18: the whole table moved into the 0x74xxxxxx range. Only the entries
+// named in the patch report below are re-pinned (GameModel, WorldEntitiesModel);
+// everything else still carries the 0x82xxxxxx value and is STALE. Every
+// consumer validates the resolved class by name, so a stale slot only costs the
+// by-name/AOB fallback.
 namespace TypeInfo {
 inline constexpr std::uintptr_t UnityCamera                = 0x81924A0;
 inline constexpr std::uintptr_t BattleModel                = 0x8265610;
@@ -1679,13 +1741,13 @@ inline constexpr std::uintptr_t PlayerEntityModel          = 0x818B1E8;
 inline constexpr std::uintptr_t BattleCameraModel          = 0x823B900; // was 0x8258130 (27148287)
 inline constexpr std::uintptr_t ClientCharacterSlotsModel  = 0x820E368;
 inline constexpr std::uintptr_t GlobalModel                = 0x81DCC50;
-inline constexpr std::uintptr_t WorldEntitiesModel         = 0x822A7D8; // was 0x8247188 (27148287)
-inline constexpr std::uintptr_t BattleCharacterModel       = 0x823F6B0; // was 0x825BEF0 (27148287)
-inline constexpr std::uintptr_t GameModel                  = 0x81D55D0;
-inline constexpr std::uintptr_t GameModels                 = 0x81B95E8; // was 0x81D5768 (27148287)
+inline constexpr std::uintptr_t WorldEntitiesModel         = 0x74D4688; // 2026-12-18: was 0x822A7D8
+inline constexpr std::uintptr_t BattleCharacterModel       = 0x823F6B0; // STALE (was 0x825BEF0 on 27148287)
+inline constexpr std::uintptr_t GameModel                  = 0x74B1C68; // 2026-12-18: was 0x81D55D0
+inline constexpr std::uintptr_t GameModels                 = 0x81B95E8; // STALE (2026-12-10 value)
 inline constexpr std::uintptr_t Game                      = 0x81D4608;
 inline constexpr std::uintptr_t CinemachineCore            = 0x81F00C8;
-inline constexpr std::uintptr_t EnvironmentPresetsDescription = 0x819EAC8;
+inline constexpr std::uintptr_t EnvironmentPresetsDescription = 0x819EAC8; // STALE, class is now Models.References.EnvironmentPreset
 inline constexpr std::uintptr_t EnvironmentPresets         = EnvironmentPresetsDescription;
 inline constexpr std::uintptr_t BattleDistancesConfigs    = 0x8261510;
 inline constexpr std::uintptr_t InventorySlot              = 0x82942E8;
